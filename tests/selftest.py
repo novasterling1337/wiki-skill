@@ -126,7 +126,7 @@ DIRTY = {
 
         # 2026-11-20 Raw Citation
 
-        Filed from `Wiki Raw/2026-11-20-nothing-here.md`, which does not exist.
+        Filed from `raw/2026-11-20-nothing-here.md`, which does not exist.
         """),
     "entities/Wrong Layer.md": textwrap.dedent("""\
         ---
@@ -177,7 +177,7 @@ def main():
     with tempfile.TemporaryDirectory() as tmp:
         clean = os.path.join(tmp, "clean")
         build(clean, CLEAN)
-        code, out = run(clean)
+        code, out = run(clean, ["--raw", ""])
         if out["findings"]:
             failures.append(f"clean vault reported {out['findings']}")
         if code != 0:

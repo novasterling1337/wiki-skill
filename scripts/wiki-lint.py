@@ -11,8 +11,8 @@ Checks
   schema     frontmatter keys, type vs directory, title vs filename vs H1,
              status vocabulary, date format, duplicate page names
   stale      a page whose `updated` predates the newest source it cites
-  raw        `Wiki Raw/<file>` cited by a page but absent from the archive,
-             and archived files that no page cites (reported, not fatal)
+  raw        `raw/<file>` cited by a page but absent from the archive, and
+             archived files that no page cites (reported, not fatal)
   style      em dash, semicolon and hashtag counts; the survey always runs,
              the pass/fail gate only covers pages named with --new-page
 
@@ -20,9 +20,12 @@ Pages are indexed by path, not by name, so two pages sharing a name are both
 checked and reported as duplicates instead of one silently shadowing the other.
 Wikilinks resolve by name, the way Obsidian resolves them.
 
-The raw archive lives outside the vault, so it is passed in with --raw. With
-no --raw flag the raw checks are skipped. Image embeds inside archived texts are
-not checked: they resolve in Obsidian only when the archive is open as a vault.
+The vault layout is one Obsidian vault with three folders: wiki/ (pages, pass
+this as --vault), raw/ (the archive, pass as --raw) and ingest/ (the drop zone).
+Paths inside pages are written from the vault root, so a citation reads
+`raw/<file>` even though the page sits in wiki/.
+
+With no --raw flag the raw checks are skipped.
 
 Expected false positive: index.md predates the em-dash rule.
 
@@ -60,7 +63,7 @@ FM_RE = re.compile(r"^---\r?\n(.*?)\r?\n---\r?\n", re.S)
 H1_RE = re.compile(r"^#\s+(.+?)\s*$", re.M)
 DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 DATE_PREFIX_RE = re.compile(r"^\d{4}-\d{2}-\d{2}[- ]+")
-RAW_REF_RE = re.compile(r"`Wiki Raw/([^`\n]+)`")
+RAW_REF_RE = re.compile(r"`raw/([^`\n]+)`")
 
 SECTIONS = [
     ("LINK", "links"),
@@ -73,7 +76,6 @@ SECTIONS = [
     ("STALE", "stale"),
     ("RAW_MISSING", "raw: cited but missing"),
     ("RAW_UNCITED", "raw: archived but never cited"),
-    ("RAW_IN_VAULT", "raw: archive inside the vault"),
 ]
 
 
@@ -253,8 +255,6 @@ def check_raw(pages, root, raw_dir, findings):
     if not os.path.isdir(raw_dir):
         findings.append(("RAW_MISSING", f"archive not found: {raw_dir}"))
         return
-    if os.path.isdir(os.path.join(root, "raw")):
-        findings.append(("RAW_IN_VAULT", f"{os.path.join(root, 'raw')} should live outside the vault"))
     cited = set()
     cited_dirs = set()
     for rel, page in pages.items():
@@ -267,11 +267,11 @@ def check_raw(pages, root, raw_dir, findings):
             if target.endswith("/"):
                 cited_dirs.add(target.rstrip("/"))
                 if not os.path.isdir(os.path.join(raw_dir, target)):
-                    findings.append(("RAW_MISSING", f"{rel} -> Wiki Raw/{target}"))
+                    findings.append(("RAW_MISSING", f"{rel} -> raw/{target}"))
                 continue
             cited.add(target)
             if not os.path.exists(os.path.join(raw_dir, target)):
-                findings.append(("RAW_MISSING", f"{rel} -> Wiki Raw/{target}"))
+                findings.append(("RAW_MISSING", f"{rel} -> raw/{target}"))
     archived = set()
     for dirpath, dirnames, filenames in os.walk(raw_dir):
         dirnames[:] = [d for d in dirnames if not d.startswith(".")]
@@ -282,7 +282,7 @@ def check_raw(pages, root, raw_dir, findings):
     for rel in sorted(archived - cited):
         if any(rel.startswith(d + os.sep) for d in cited_dirs):
             continue
-        findings.append(("RAW_UNCITED", f"Wiki Raw/{rel}"))
+        findings.append(("RAW_UNCITED", f"raw/{rel}"))
 
 
 def style_counts(text):
@@ -313,13 +313,14 @@ def check_style(pages, root, new_pages, findings):
 
 def main() -> int:
     ap = argparse.ArgumentParser()
-    default_vault = os.environ.get("WIKI_VAULT") or os.path.join(
-        os.path.expanduser("~"),
-        "Library/Mobile Documents/com~apple~CloudDocs/Obsidian/Wiki",
-    )
+    home = os.path.expanduser("~")
+    default_vault = os.environ.get("WIKI_PAGES") or os.path.join(
+        home, "Library/Mobile Documents/com~apple~CloudDocs/Obsidian/Wiki/wiki")
+    default_raw = os.environ.get("WIKI_RAW") or os.path.join(
+        home, "Library/Mobile Documents/com~apple~CloudDocs/Obsidian/Wiki/raw")
     ap.add_argument("--vault", default=default_vault)
-    ap.add_argument("--raw", default=os.environ.get("WIKI_RAW", ""),
-                    help="raw archive directory outside the vault")
+    ap.add_argument("--raw", default=default_raw,
+                    help="raw archive directory, sibling of the pages root")
     ap.add_argument("--new-page", action="append", default=[], metavar="REL_PATH")
     ap.add_argument("--json", action="store_true")
     args = ap.parse_args()

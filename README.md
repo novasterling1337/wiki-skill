@@ -12,6 +12,7 @@ The idea it encodes: the wiki is a persistent, compounding artifact that the age
 | `references/ingest.md` | the long ingest procedure: digest vs source, recomputing arithmetic, `[?]` premises, corpus moves, blocked sources |
 | `scripts/wiki-lint.py` | the health check, stdlib only, no network, no LLM |
 | `scripts/wiki-ingest.sh` | cron entry point that drains the drop zone: hash, dedupe, one agent session, verify |
+| `scripts/install.sh` | copies the entry point into `${HERMES_HOME:-$HOME/.hermes}/scripts/`, because cron refuses paths outside it |
 | `tests/selftest.py` | builds throwaway vaults and asserts every check fires |
 
 ## Install
@@ -35,14 +36,35 @@ Then in a session: `/wiki file this`, `/wiki what do we know about X`, `/wiki li
 Three paths, in `${HERMES_HOME:-$HOME/.hermes}/.env`:
 
 ```
-WIKI_VAULT=$HOME/Library/Mobile Documents/com~apple~CloudDocs/Obsidian/Wiki
-WIKI_RAW=$HOME/Library/Mobile Documents/com~apple~CloudDocs/Obsidian/Wiki Raw
-WIKI_INGEST=$HOME/Library/Mobile Documents/com~apple~CloudDocs/Obsidian/Wiki Ingest
+WIKI_ROOT=$HOME/Library/Mobile Documents/com~apple~CloudDocs/Obsidian/Wiki
+WIKI_PAGES=$HOME/Library/Mobile Documents/com~apple~CloudDocs/Obsidian/Wiki/wiki
+WIKI_RAW=$HOME/Library/Mobile Documents/com~apple~CloudDocs/Obsidian/Wiki/raw
+WIKI_INGEST=$HOME/Library/Mobile Documents/com~apple~CloudDocs/Obsidian/Wiki/ingest
 ```
 
 The skill carries no content of its own. Point it at any directory that follows the layer contract: `sources/`, `entities/`, `concepts/`, `ideas/`, `syntheses/`, plus `index.md`, `log.md`, `schema.md`.
 
-The archive and the drop zone live *outside* the vault on purpose. Sources read once do not belong in the graph, the search index and the backlink panel of every page built from them. `Wiki Raw/` holds the sources verbatim, `Wiki Ingest/` is where documents are dropped for the cron job to file.
+One vault, three folders:
+
+```
+Wiki/            the vault, opened in Obsidian
+  ingest/        drop zone, documents wait here for the cron job
+  raw/           sources, verbatim and immutable
+  wiki/          the pages the agent writes
+```
+
+`wiki/` is separate from the other two on purpose. Pages are what the agent reasons over, and a source sitting among them shows up in every search result and backlink panel for no gain. `raw/` and `ingest/` stay in the same vault because that is where you drop documents and read sources.
+
+## Cron
+
+The drop zone only drains on a schedule. One `no_agent` job per machine, quiet on every tick with nothing to do:
+
+```bash
+~/.hermes/skills/note-taking/wiki/scripts/install.sh   # refresh the deployed copy after editing the script
+hermes cron add "wiki ingest (no-agent)" --script wiki-ingest.sh --every 15m --no-agent
+```
+
+A quiet tick prints nothing and sends nothing. A tick with work starts one session that files the batch and prints a short report.
 
 ## The health check
 
@@ -61,16 +83,15 @@ python3 "${HERMES_HOME:-$HOME/.hermes}/skills/note-taking/wiki/scripts/wiki-lint
 | schema | frontmatter keys, `type` vs directory, title vs filename vs H1, status vocabulary, date format |
 | duplicate page names | the same concept written twice in two layers |
 | stale | a page whose `updated` predates a source it cites |
-| raw: cited but missing | a page pointing at `Wiki Raw/<file>` when no such file is on disk |
+| raw: cited but missing | a page pointing at `raw/<file>` when no such file is on disk |
 | raw: archived but never cited | an archived source no page refers to (reported, not fatal) |
-| raw: archive inside the vault | a `raw/` directory in the vault, which defeats the separation |
 | style | em dash, semicolon and hashtag counts on the pages you name with `--new-page` |
 
 Exit 1 on anything except the style survey over pre-existing pages and the uncited-archive survey. The raw checks are skipped unless `--raw` is passed.
 
 Pages are indexed by path, not by name, so two pages sharing a name are both checked and reported rather than one silently shadowing the other. Wikilinks resolve by name, the way Obsidian resolves them.
 
-Two findings are expected and neither is a failure: an image embed inside an archived text resolves only when the archive is opened as a vault, and older `index.md` files predate the em-dash rule.
+One finding is expected and is not a failure: older `index.md` files predate the em-dash rule. Image embeds inside archived texts resolve from anywhere in the vault now.
 
 ### Prove it works
 
@@ -78,7 +99,7 @@ Two findings are expected and neither is a failure: an image embed inside an arc
 python3 tests/selftest.py
 ```
 
-Builds a clean vault (must report 0 findings) and a vault with ten planted faults (must report all ten and exit 1).
+Builds a clean vault (must report 0 findings) and a vault with nine planted faults (must report all nine and exit 1).
 
 ## Why lint is a script and not a prompt
 

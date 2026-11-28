@@ -6,8 +6,8 @@ The vault's `schema.md` is the contract. Read it, plus `index.md`, plus one page
 
 1. **Read** `schema.md`, `index.md`, `log.md`, and one existing page from each layer you are about to touch. Matching the house format beats inventing a better one, and the previous filing defines the local conventions.
 2. **Get the source text.** Fetch the original. If the publisher blocks fetching, use an archive API rather than working from the digest (see below). If the pasted text is itself the source (your own note, a heuristic you wrote down), the paste is the artifact and step 3 files it as-is.
-3. **Write `Wiki Raw/`.** That directory is outside the vault: text sources go in its root, binaries in `originals/`, images embedded in a text in `assets/`. Title as the source's own, one provenance line (publisher, author, publication date, retrieval route), then the verbatim body. No edits, no fixes, no trimming. This file is immutable once written.
-4. **Write `sources/<date> <Title>.md`.** Sections: what it establishes, what it does not cover, notes. Bullet the claims and keep each traceable to a line in `Wiki Raw/`, cited as `` `Wiki Raw/<file>` `` rather than as a wikilink, which cannot resolve across folders.
+3. **Write `raw/`.** Text sources go in its root, binaries in `originals/`, images embedded in a text in `assets/`. Nothing but sources ever goes in there. Title as the source's own, one provenance line (publisher, author, publication date, retrieval route), then the verbatim body. No edits, no fixes, no trimming. This file is immutable once written.
+4. **Write `sources/<date> <Title>.md`.** Sections: what it establishes, what it does not cover, notes. Bullet the claims and keep each traceable to a line in `raw/`, cited as `` `raw/<file>` `` from the vault root rather than as a wikilink, which would compete with a same-named page.
 5. **Write or update the wiki pages** the source touches (`entities/`, `concepts/`, `ideas/`). Split by mechanism, not by section heading: a playbook becomes one concept page, and each durable sub-idea becomes its own page if it outlives this source.
 6. **Update `index.md`** (every new page, one-line gloss, status noted) and append to `log.md` under `## [YYYY-MM-DD] ingest | <title>`.
 7. **Lint** (`scripts/wiki-lint.py --new-page ...`), then report.
@@ -16,8 +16,8 @@ The vault's `schema.md` is the contract. Read it, plus `index.md`, plus one page
 
 The cron job hands you a file list, and the archive is the only durable copy of what was dropped. Order matters more than prose here.
 
-- **Archive, verify, then delete.** Copy or move the file into `Wiki Raw/` first, compare sha256 and byte count against the drop-zone file, and only then delete the drop-zone file. Reversing that order loses the document on any error.
-- **Text is filed verbatim. Binaries are not transcribed.** A pdf, docx, xlsx, pptx or epub goes to `Wiki Raw/originals/<date>-<slug>.<ext>` untouched, and the source page names it. Extracted text is a lossy artifact dressed as a source, so if the content matters enough to index, the extraction belongs on the source page where it can be marked as a reading aid.
+- **Archive, verify, then delete.** Copy or move the file into `raw/` first, compare sha256 and byte count against the drop-zone file, and only then delete the drop-zone file. Reversing that order loses the document on any error.
+- **Text is filed verbatim. Binaries are not transcribed.** A pdf, docx, xlsx, pptx or epub goes to `raw/originals/<date>-<slug>.<ext>` untouched, and the source page names it. Extracted text is a lossy artifact dressed as a source, so if the content matters enough to index, the extraction belongs on the source page where it can be marked as a reading aid.
 - **Name the box it came in.** A drop zone loses provenance: no URL, no author, no date. Record what you can see, mark the rest `[?]`, and do not invent an origin because the filename hints at one.
 - **An unreadable document stays in the drop zone.** Say what failed. The script retries it and parks it after three runs. Filing a guess from a filename is worse than leaving it queued.
 - **Batch the pages, not the sources.** Four documents that share a mechanism earn one concept page updated four times, not four page pairs. The ratio between sources and pages is a quality signal: one source per new page means nothing is being synthesised.
@@ -26,7 +26,7 @@ The cron job hands you a file list, and the archive is the only durable copy of 
 
 The working case where the paste is the source: a note, a checklist, a heuristic assembled while reading around. "File this into wiki, rewrite for grammar" is two instructions that land on two layers.
 
-- `Wiki Raw/` gets the paste verbatim, including emoji headers, inconsistent bullets, the trailing personal aside, and the typos. Tidying it destroys the only record of what was actually written.
+- `raw/` gets the paste verbatim, including emoji headers, inconsistent bullets, the trailing personal aside, and the typos. Tidying it destroys the only record of what was actually written.
 - The rewrite lands on the wiki page: `concepts/` when it is a reusable mechanism, `sources/` when it is one author's assertion. Say in the reply which layer holds the cleaned version, because the rewrite is what was asked for.
 - Mark a personal aside as an observation with `[?]`. "My experience: start at 5-6 PM" is one case, and it reads as data the moment it sits in a table.
 
@@ -49,7 +49,7 @@ When the external check contradicts the note, say so plainly. A benchmark aggreg
 A folder of essays is a different job from a single pasted note. Several drafts of one piece, no publication dates, and the folder is about to be deleted, so the filing becomes the only copy.
 
 - **Inventory before reading.** `find . -type f` with size and mtime. Draft families show up as clusters of similar size under different headings, and the sizes tell you which cut is last before you open anything.
-- **One `Wiki Raw/` file per draft, never one merged file.** Suffix the revisions (`...-a.md`, `...-b.md`) and keep every version. The prose that got cut is the record of what was decided against. Put the provenance line directly under the draft's own H1 and leave the body verbatim.
+- **One `raw/` file per draft, never one merged file.** Suffix the revisions (`...-a.md`, `...-b.md`) and keep every version. The prose that got cut is the record of what was decided against. Put the provenance line directly under the draft's own H1 and leave the body verbatim.
 - **Verify the copy with a substring check, not a byte count.** Read the source, strip its H1 line, and assert the remaining text appears inside the destination. A filed copy that is longer is correct when the difference is the provenance line, and a byte comparison cannot separate that from corruption.
 - **One `sources/` page per piece, not per draft.** The page carries a lineage table: raw filename, word count, heading, what that pass adds, and which copy to quote. Without it the next reader cites an early cut as if it were the finished argument.
 - **Do not take revision order from mtime.** Compare the drafts. Tighter paragraph merging and fewer export-style line breaks mark the edited pass, and mtime can point the other way when the folder was assembled by copying. Say which copy reads as later, mark it `[?]`, and name the one to cite.
@@ -61,7 +61,7 @@ Nothing deletes until the destination is verified: inventory the tree, verify ev
 
 ## Filenames and dates
 
-- `sources/` pages and `Wiki Raw/` files carry a date prefix. Use the document's own date when it has one you can establish, otherwise the filing date. A corpus of drafts is read in the order it was written, so one filename per document preserves that sequence, and dating a whole batch to the day it was moved flattens it.
+- `sources/` pages and `raw/` files carry a date prefix. Use the document's own date when it has one you can establish, otherwise the filing date. A corpus of drafts is read in the order it was written, so one filename per document preserves that sequence, and dating a whole batch to the day it was moved flattens it.
 - A file mtime is a proxy for that date, not a statement of it. Using it is fine, but say so on the page with `[?]`, because mtime and prose disagree often enough to matter. A folder assembled by copying carries the copy order, not the writing order.
 - Record the source's own publication date in the body. A page filed today can carry a source published months ago, and that gap is often the point: an old post filed late has had time to be proven wrong.
 

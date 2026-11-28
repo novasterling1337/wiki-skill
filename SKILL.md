@@ -31,15 +31,23 @@ Not this skill: the `Work` vault (tasks, essays, writings) is `obsidian` and `pm
 
 ## Vault
 
-Three paths come from the environment, set once in `${HERMES_HOME:-$HOME/.hermes}/.env`:
+One Obsidian vault, three folders inside it. Four paths come from the environment, set once in `${HERMES_HOME:-$HOME/.hermes}/.env`:
 
 ```
-WIKI_VAULT=$HOME/Library/Mobile Documents/com~apple~CloudDocs/Obsidian/Wiki
-WIKI_RAW=$HOME/Library/Mobile Documents/com~apple~CloudDocs/Obsidian/Wiki Raw
-WIKI_INGEST=$HOME/Library/Mobile Documents/com~apple~CloudDocs/Obsidian/Wiki Ingest
+WIKI_ROOT=$HOME/Library/Mobile Documents/com~apple~CloudDocs/Obsidian/Wiki
+WIKI_PAGES=$HOME/Library/Mobile Documents/com~apple~CloudDocs/Obsidian/Wiki/wiki
+WIKI_RAW=$HOME/Library/Mobile Documents/com~apple~CloudDocs/Obsidian/Wiki/raw
+WIKI_INGEST=$HOME/Library/Mobile Documents/com~apple~CloudDocs/Obsidian/Wiki/ingest
 ```
 
-Vault, archive and drop zone are three separate directories, and the archive sits deliberately outside the vault. A source read once should not also sit in the graph, the search index and the backlink panel of every page built from it.
+```
+Wiki/            the vault, opened in Obsidian
+  ingest/        drop zone, documents wait here
+  raw/           sources, verbatim and immutable
+  wiki/          the agent's pages
+```
+
+The separation that matters is `wiki/` against the other two. Pages are what the agent reasons over and cites, and a source sitting among them enters every search result and backlink panel for no gain. Keeping `raw/` and `ingest/` in the same vault is deliberate: you drop documents and read sources from Obsidian without a second window.
 
 This checkout is itself a git repo, published as github.com/novasterling1337/wiki-skill. `git pull` inside it is the update path, and any machine installs it by cloning that repo into `${HERMES_HOME:-$HOME/.hermes}/skills/note-taking/wiki`.
 
@@ -53,14 +61,16 @@ Orientation only, `schema.md` is authoritative.
 
 | Path | Holds | Owner |
 | --- | --- | --- |
-| `Wiki Raw/` (outside the vault) | the source verbatim: `*.md` at its root, `assets/` for images embedded in them, `originals/` for binary documents, `duplicates/` for repeat drops | you, immutable |
-| `Wiki Ingest/` (outside the vault) | the drop zone. Documents land here, the cron job empties it | you |
-| `sources/` | one page per ingested source: what it establishes, what it does not cover | agent |
-| `entities/` | named things: countries, agencies, people, products | agent |
-| `concepts/` | mechanisms that outlive any one entity | agent |
-| `ideas/` | business and product concepts, each with open questions | agent |
-| `syntheses/` | answers worth keeping, filed back instead of left in chat | agent |
-| `index.md`, `log.md`, `schema.md` | control: catalog, chronology, rules | agent |
+| `raw/` | the source verbatim: `*.md` at its root, `assets/` for images embedded in them, `originals/` for binary documents, `duplicates/` for repeat drops | you, immutable |
+| `ingest/` | the drop zone. Documents land here, the cron job empties it | you |
+| `wiki/sources/` | one page per ingested source: what it establishes, what it does not cover | agent |
+| `wiki/entities/` | named things: countries, agencies, people, products | agent |
+| `wiki/concepts/` | mechanisms that outlive any one entity | agent |
+| `wiki/ideas/` | business and product concepts, each with open questions | agent |
+| `wiki/syntheses/` | answers worth keeping, filed back instead of left in chat | agent |
+| `wiki/index.md`, `wiki/log.md`, `wiki/schema.md` | control: catalog, chronology, rules | agent |
+
+Page paths below are relative to `wiki/`, which is what the linter is pointed at. Source citations are written from the vault root (`raw/<file>`), because that is how they read to a human opening the vault.
 
 ## Operations
 
@@ -68,7 +78,7 @@ Orientation only, `schema.md` is authoritative.
 
 1. Read `schema.md`, `index.md`, `log.md`, and one page from each layer you are about to touch. The last filing defines the local conventions and beats inventing a better one.
 2. Get the source's own text. Fetch the original rather than working from a paste of it. When the paste is the artifact (your own note, a heuristic you wrote down), the paste is the source.
-3. Write `Wiki Raw/<date>-<slug>.md`: one provenance line, then the body verbatim, typos and all. This file is immutable from here on. A binary document (pdf, docx, xlsx, pptx, epub, or an image that is the document itself) is moved untouched to `Wiki Raw/originals/` instead of being transcribed, and the source page points at the original.
+3. Write `raw/<date>-<slug>.md`: one provenance line, then the body verbatim, typos and all. This file is immutable from here on. A binary document (pdf, docx, xlsx, pptx, epub, or an image that is the document itself) is moved untouched to `raw/originals/` instead of being transcribed, and the source page points at the original.
 4. Write `sources/<date> <Title>.md`: what it establishes, what it does not cover, how strong the provenance is.
 5. Write or update every page the claims touch in `entities/`, `concepts/`, `ideas/`. Split by mechanism, not by the source's own headings.
 6. Update `index.md`, one line per new page, and append `## [YYYY-MM-DD] ingest | <title>` to `log.md`.
@@ -78,11 +88,11 @@ Before the first ingest of a session, read `references/ingest.md`. It carries th
 
 ### Draining the drop zone (cron)
 
-`scripts/wiki-ingest.sh` is the cron entry point: it scans `Wiki Ingest/`, hashes each file, moves anything already recorded in `Wiki Raw/manifest.tsv` to `Wiki Raw/duplicates/`, and exits silently when nothing is waiting. Zero model spend on a quiet tick. When documents are waiting it starts one session with the file list and the rules above, so the same procedure runs whether a drop arrived at 3 a.m. or a source arrives in chat.
+`scripts/wiki-ingest.sh` is the cron entry point: it scans `ingest/`, hashes each file, moves anything already recorded in `raw/manifest.tsv` to `raw/duplicates/`, and exits silently when nothing is waiting. Zero model spend on a quiet tick. When documents are waiting it starts one session with the file list and the rules above, so the same procedure runs whether a drop arrived at 3 a.m. or a source arrives in chat.
 
-The script owns what must be deterministic: the 60-second settle window that stops it reading a half-copied file, the `*.icloud` placeholders it asks the daemon to download, the manifest dedupe, the per-run cap, and parking a file in `Wiki Ingest/_stuck/` after three failed runs. The agent owns judgment: what the document is, which pages it touches, what it does not cover. Names starting with `_` or `.` are never ingested, which is how to park a file or leave a note in the folder.
+The script owns what must be deterministic: the 60-second settle window that stops it reading a half-copied file, the `*.icloud` placeholders it asks the daemon to download, the manifest dedupe, the per-run cap, and parking a file in `ingest/_stuck/` after three failed runs. The agent owns judgment: what the document is, which pages it touches, what it does not cover. Names starting with `_` or `.` are never ingested, which is how to park a file or leave a note in the folder.
 
-Ingesting by hand keeps the same contract: archive first, verify the archived copy byte for byte, delete the drop-zone file only after that, then write the pages.
+Cron resolves script names under `${HERMES_HOME:-$HOME/.hermes}/scripts/` and the engine refuses paths outside it, so the deployed file is a real copy. After editing `scripts/wiki-ingest.sh`, run `scripts/install.sh`: it copies, compares sha256, and fails if the copy drifted. Ingesting by hand keeps the same contract: archive first, verify the archived copy byte for byte, delete the drop-zone file only after that, then write the pages.
 
 ### Query: "what do we know about X", "compare A and B"
 
@@ -105,12 +115,13 @@ Read `index.md` and answer. Structure questions do not write.
 
 ### Moving a corpus in
 
-A folder of drafts is its own job: inventory first, one `Wiki Raw/` file per draft, one source page per piece, verify the copy before anything is deleted. `references/ingest.md` covers it. Deleting the source folder is the last step, after the copy is verified.
+A folder of drafts is its own job: inventory first, one `raw/` file per draft, one source page per piece, verify the copy before anything is deleted. `references/ingest.md` covers it. Deleting the source folder is the last step, after the copy is verified.
 
 ## Invariants
 
-- `Wiki Raw/` is immutable once written. Every correction lands on a wiki page, never on an archived source.
-- The archive stays outside the vault, and pages point into it with `` `Wiki Raw/<file>` `` in backticks. A wikilink cannot cross folders, so a wikilink to an archived file is a broken link and a lint finding.
+- `raw/` is immutable once written. Every correction lands on a wiki page, never on an archived source.
+- Pages point at a source with `` `raw/<file>` `` in backticks, never as a wikilink. The archive holds text, not pages, and a same-named page would make the link ambiguous.
+- Nothing the agent writes lands outside `wiki/`. `raw/` and `ingest/` are yours to fill.
 - Every write ends with three things: the page, its `index.md` line, its `log.md` entry. A page absent from the index is invisible to the next read.
 - Frontmatter is `title, type, status, created, updated, sources, tags`. `type` matches the directory, `status` is `seed | growing | stable`, `sources` is a list of `"[[source page]]"` strings, dates are `YYYY-MM-DD`.
 - Wikilink the first mention of any page that exists or should exist. A red link is a to-do, not a mistake.
@@ -125,18 +136,18 @@ No em dashes, no semicolons, no hashtags, no closing line that explains why the 
 
 ```bash
 python3 "${HERMES_HOME:-$HOME/.hermes}/skills/note-taking/wiki/scripts/wiki-lint.py" \
-  --raw "$WIKI_RAW" \
+  --vault "$WIKI_PAGES" --raw "$WIKI_RAW" \
   --new-page "sources/2026-11-28 Title.md" --new-page "concepts/Some Page.md"
 ```
 
-Checks broken wikilinks, `[[?]]` markers, orphans, index drift, frontmatter and type mismatches, duplicate page names, pages citing a source newer than themselves, `Wiki Raw/<file>` paths that are not on disk, and style counts on the pages you name. Exits 1 on anything except the style survey and the uncited-archive survey.
+Checks broken wikilinks, `[[?]]` markers, orphans, index drift, frontmatter and type mismatches, duplicate page names, pages citing a source newer than themselves, `raw/<file>` paths that are not on disk, and style counts on the pages you name. Exits 1 on anything except the style survey and the uncited-archive survey.
 
-Two findings are expected and neither is a failure. An image embed inside an archived text (`![[cover.jpg]]`) resolves only when the archive is opened as a vault, never from inside the wiki. `index.md` predates the em-dash rule and its bullet delimiter is an em dash.
+Two findings are expected and neither is a failure. An image embed inside an archived text (`![[cover.jpg]]`) now resolves from anywhere in the vault, so it only shows up if the asset is missing. `index.md` predates the em-dash rule and its bullet delimiter is an em dash.
 
 ## Pitfalls
 
 - Do not name the schema file `AGENTS.md` or `CLAUDE.md`. Both are protected: `write_file` blocks on an approval prompt, and a protected write batched inside `execute_code` dies at the 300s timeout and loses the rest of the cell.
-- Do not put the archive back inside the vault. A `raw/` directory in the vault is reported as `RAW_IN_VAULT`, because it drags every source back into the graph and the search results.
+- Do not write pages into `raw/` or `ingest/`. The split only holds if `wiki/` is the sole output of a run, and a page filed among the sources will be re-read as a source by the next pass.
 - Do not delete a drop-zone file before its archived copy is verified. For a few seconds there are two copies with the same hash, and that overlap is the only safe window to delete in.
 - Do not run git inside the vault. It is an iCloud-synced tree and a `.git` directory there fights the sync daemon. If history is wanted, the worktree lives outside iCloud with `GIT_DIR` pointing at a bare repo there.
 - This vault is the store on disk. Do not go looking for a sync service behind it, and do not read an error from a dead endpoint as "the store is empty".
