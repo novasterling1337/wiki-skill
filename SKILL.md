@@ -37,6 +37,8 @@ The vault path comes from `$WIKI_VAULT`. Set it once in `${HERMES_HOME:-$HOME/.h
 WIKI_VAULT=$HOME/Library/Mobile Documents/com~apple~CloudDocs/Obsidian/Wiki
 ```
 
+This checkout is itself a git repo, published as github.com/novasterling1337/wiki-skill. `git pull` inside it is the update path, and any machine installs it by cloning that repo into `${HERMES_HOME:-$HOME/.hermes}/skills/note-taking/wiki`.
+
 With nothing set, `scripts/wiki-lint.py` falls back to that iCloud path. Any directory that follows the layer contract below works: the skill carries no content of its own. Resolve the path and confirm it exists before the first write. `write_file` creates missing directories, so a wrong path silently produces a second empty vault that Obsidian never shows.
 
 The vault's own `schema.md` is the contract. Read `schema.md` and `index.md` before writing anything. If this skill and `schema.md` disagree, `schema.md` wins and this skill is patched in the same pass.
