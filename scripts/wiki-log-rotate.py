@@ -2,12 +2,17 @@
 """Rotate the wiki log. Deterministic, stdlib only, no network.
 
 usage:
-  wiki-log-rotate.py [--pages PATH] [--max-chars N] [--keep N] [--dry-run]
+  wiki-log-rotate.py [--pages PATH] [--max-chars N] [--target-chars N]
+                     [--keep N] [--dry-run]
 
 `log.md` is append-only and every ingest reads it, so an unbounded log turns
 into a fixed cost paid on every operation. This moves the oldest entries into
-`log/YYYY-MM.md` once the file passes --max-chars, and always keeps the last
---keep entries in place so a normal read still sees recent work.
+`log/YYYY-MM.md` once the file passes --max-chars, and keeps draining until the
+live log is back under --target-chars, with --keep entries as the floor.
+
+Draining to the threshold and stopping there leaves the file one entry short of
+rotating again on the next append, which turns a weekly job into a weekly
+shuffle of one entry. The target is what stops that.
 
 Order is preserved: entries leave `log.md` oldest-first and are appended to
 their month file, which only ever grows at the end. A second run on an
@@ -48,7 +53,10 @@ def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--pages", default=default_pages)
     ap.add_argument("--max-chars", type=int, default=20000)
-    ap.add_argument("--keep", type=int, default=10)
+    ap.add_argument("--target-chars", type=int, default=0,
+                    help="drain the live log back to this size (default 60%% of --max-chars)")
+    ap.add_argument("--keep", type=int, default=3,
+                    help="never leave fewer entries than this in log.md")
     ap.add_argument("--dry-run", action="store_true")
     args = ap.parse_args()
 
@@ -64,9 +72,10 @@ def main() -> int:
     if len(entries) <= args.keep:
         return 0  # too few entries to move without emptying the live log
 
+    target = args.target_chars or max(4000, int(args.max_chars * 0.6))
     moved = []
     kept_size = len(preamble) + sum(len(e) for _, e in entries)
-    while entries and len(entries) > args.keep and kept_size > args.max_chars:
+    while entries and len(entries) > args.keep and kept_size > target:
         month, chunk = entries.pop(0)
         moved.append((month, chunk))
         kept_size -= len(chunk)
