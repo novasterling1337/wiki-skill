@@ -1,4 +1,4 @@
-# hermes-wiki-skill
+# wiki-skill
 
 A [Hermes Agent](https://github.com/NousResearch/hermes-agent) skill that turns Karpathy's [llm-wiki](https://gist.github.com/karpathy/442a6bf555914893e9891c11519de94f) pattern into a working procedure, plus a deterministic health check for the vault it maintains.
 
@@ -19,11 +19,11 @@ Any of these, into `${HERMES_HOME:-$HOME/.hermes}/skills/`:
 
 ```bash
 # git checkout, easiest to keep current
-git clone https://github.com/<owner>/hermes-wiki-skill \
+git clone https://github.com/novasterling1337/wiki-skill \
   "${HERMES_HOME:-$HOME/.hermes}/skills/note-taking/wiki"
 
 # or from the raw URL (public repos only), then verify the files landed
-hermes skills install https://raw.githubusercontent.com/<owner>/hermes-wiki-skill/main/SKILL.md
+hermes skills install https://raw.githubusercontent.com/novasterling1337/wiki-skill/main/SKILL.md
 ls "${HERMES_HOME:-$HOME/.hermes}/skills/note-taking/wiki"/{scripts,references}
 ```
 
