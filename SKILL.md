@@ -94,6 +94,16 @@ The script owns what must be deterministic: the 60-second settle window that sto
 
 Cron resolves script names under `${HERMES_HOME:-$HOME/.hermes}/scripts/` and the engine refuses paths outside it, so the deployed file is a real copy. After editing `scripts/wiki-ingest.sh`, run `scripts/install.sh`: it copies, compares sha256, and fails if the copy drifted. Ingesting by hand keeps the same contract: archive first, verify the archived copy byte for byte, delete the drop-zone file only after that, then write the pages.
 
+### Repairing drift (cron, weekly)
+
+`scripts/wiki-lint-weekly.sh`, Sundays 04:00. The ingest job lints only the pages it just wrote, so nothing audited the vault as a whole and drift accumulated unexamined. This job runs the full lint and, when it fails, starts one session that repairs what is mechanical and reports the delta.
+
+A clean vault is silent and costs nothing: the linter exits 0, the script prints nothing, cron sends nothing. Findings that are reported but not fatal (`RAW_UNCITED`, the style survey) are exactly that: no session, no message.
+
+The repair pass fixes frontmatter, type and status against the directory, title and `# H1` against the filename, date format, a missing `index.md` line, a dangling `index.md` line, a `sources:` path rewritten as a wikilink, a wikilink typo, a stale `updated` date, and an orphan given one inbound link from a related page. It refuses deletions, renames, edits to `raw/`, invented facts to make a red link resolve, and resolving a contradiction. Anything left is listed with a reason and the job exits 1.
+
+It takes the ingest job's lock (`$STATE/wiki-ingest.lock.d`), so a repair pass never lands on pages a filing pass is writing, and it waits up to 15 minutes for an in-flight ingest rather than skipping the week. `--dry-run` lints and prints without starting a session.
+
 ### Query: "what do we know about X", "compare A and B"
 
 1. `index.md` first, then the pages it points to. Do not grep the vault before reading the index. The index is the map and it is kept current.
