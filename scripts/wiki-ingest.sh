@@ -212,12 +212,13 @@ For each document in the queue:
 1. Identify it, then archive it. Text (.md, .txt, .html) goes in verbatim as \$RAW/$today-<slug>.md: one provenance line naming where it came from and how it arrived, a blank line, then the body untouched, typos and all. A binary (pdf, docx, xlsx, pptx, epub, or an image that is the document itself) is moved untouched to \$RAW/originals/$today-<slug>.<ext> and never transcribed, so the source page points at the original. An image illustrating a text goes to \$RAW/assets/ under its original name.
 2. Verify the archive copy against the drop-zone file: same byte count, same sha256. Only then delete the drop-zone file.
 3. Append one tab-separated row to the manifest: sha256, original name, date, archived path. Never rewrite existing rows.
-4. Write \$PAGES/sources/$today <Title>.md: what it is, where it came from, what it establishes, what it does not cover, how strong the provenance is.
+4. Write \$PAGES/sources/$today <Title>.md: what it is, where it came from, what it establishes, what it does not cover, how strong the provenance is. Its frontmatter sources: lists the archived note as a wikilink, - "[[$today-<slug>]]", because the archive sits inside the same vault and Obsidian resolves that. One entry per archived file. A path in place of the link is not a link.
 5. Update every page the claims touch in entities/, concepts/, ideas/. Split by mechanism, not by the document's own headings. Wikilink the first mention of any page that exists or should exist.
 6. Add its line to \$PAGES/index.md and append an entry to \$PAGES/log.md.
 
 Rules
   - Never edit or delete anything already in the raw archive.
+  - A source page links its document in sources: as a wikilink to the archived note. A backticked raw/<file> belongs in prose: it documents the path and clicks nowhere.
   - Never invent a fact, number or date. An unsourced premise gets [?] and a line under Open questions.
   - Two pages disagreeing is information: flag both, do not overwrite.
   - House style: no em dashes, no semicolons, no hashtags, no closing line explaining why a fact mattered.

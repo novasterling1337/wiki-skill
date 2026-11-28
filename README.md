@@ -85,6 +85,9 @@ python3 "${HERMES_HOME:-$HOME/.hermes}/skills/note-taking/wiki/scripts/wiki-lint
 | stale | a page whose `updated` predates a source it cites |
 | raw: cited but missing | a page pointing at `raw/<file>` when no such file is on disk |
 | raw: archived but never cited | an archived source no page refers to (reported, not fatal) |
+| sources: page carries no link | a `sources/` page whose `sources:` is empty |
+| sources: entry is not a wikilink | a `sources:` value that is a backticked path or plain text |
+| sources: link resolves to nothing | a `sources:` wikilink matching no page and no archived note |
 | style | em dash, semicolon and hashtag counts on the pages you name with `--new-page` |
 
 Exit 1 on anything except the style survey over pre-existing pages and the uncited-archive survey. The raw checks are skipped unless `--raw` is passed.
@@ -99,7 +102,7 @@ One finding is expected and is not a failure: older `index.md` files predate the
 python3 tests/selftest.py
 ```
 
-Builds a clean vault (must report 0 findings) and a vault with nine planted faults (must report all nine and exit 1).
+Builds a clean vault (must report 0 findings) and a vault with thirteen planted faults (must report all thirteen and exit 1).
 
 ## Why lint is a script and not a prompt
 

@@ -13,6 +13,9 @@ Checks
   stale      a page whose `updated` predates the newest source it cites
   raw        `raw/<file>` cited by a page but absent from the archive, and
              archived files that no page cites (reported, not fatal)
+  sources    a source page with no link to its document, a `sources:` entry that
+             is a backticked path rather than a wikilink, or a wikilink that
+             resolves to neither a page nor an archived note
   style      em dash, semicolon and hashtag counts; the survey always runs,
              the pass/fail gate only covers pages named with --new-page
 
@@ -76,6 +79,9 @@ SECTIONS = [
     ("STALE", "stale"),
     ("RAW_MISSING", "raw: cited but missing"),
     ("RAW_UNCITED", "raw: archived but never cited"),
+    ("SOURCE_UNLINKED", "sources: page carries no link to its document"),
+    ("SOURCE_NOT_LINK", "sources: entry is not a [[wikilink]]"),
+    ("SOURCE_DANGLING", "sources: link resolves to nothing"),
 ]
 
 
@@ -155,12 +161,19 @@ def iso(value):
         return None
 
 
-def check_links(pages, names, findings):
+def check_links(pages, names, raw_names, findings):
+    """A wikilink resolves to a page in the vault or to a note in the archive.
+
+    The archive lives inside the vault on disk, so Obsidian resolves
+    [[2026-08-21-the-gods-...]] to raw/2026-08-21-the-gods-....md and treats it as
+    a real link. Checking only vault pages would report every source citation as
+    broken and push the next pass back to unclickable paths.
+    """
     for rel, page in pages.items():
         if page["base"] in ILLUSTRATIVE or page["base"] == "index.md":
             continue  # schema.md examples are deliberate; index links are checked separately
         for target in wikilinks(page["text"]):
-            if target not in names:
+            if target not in names and target not in raw_names:
                 findings.append(("LINK", f"{rel} -> [[{target}]]"))
         if MARKER_LINK_RE.search(page["text"]):
             findings.append(("MARKER", f"{rel} -> [[?]] is a link, write plain [?]"))
@@ -243,6 +256,60 @@ def check_stale(pages, findings):
                     )
 
 
+def sources_entries(page):
+    """The values of the frontmatter `sources:` key, inline list or block list."""
+    m = FM_RE.match(page["text"])
+    if not m:
+        return []
+    out = []
+    lines = m.group(1).splitlines()
+    for i, line in enumerate(lines):
+        if not line.startswith("sources:"):
+            continue
+        inline = clean(line.partition(":")[2])
+        if inline.startswith("["):
+            inner = inline[1:-1] if inline.endswith("]") else inline[1:]
+            for part in inner.split(","):
+                item = clean(part)
+                if item:
+                    out.append(item)
+            continue
+        for follow in lines[i + 1:]:
+            item = follow.strip()
+            if not item:
+                continue
+            if not item.startswith("-"):
+                break
+            item = clean(item[1:])
+            if item:
+                out.append(item)
+    return out
+
+
+def check_source_links(pages, names, raw_names, findings):
+    """Every source page has to link the document it summarizes.
+
+    A backticked path reads fine and clicks nowhere, and an empty list means the
+    page has no provenance at all in Obsidian's backlink panel. Both drifted in
+    real use, so both are findings.
+    """
+    for rel, page in sorted(pages.items()):
+        if page["layer"] != "sources":
+            continue
+        entries = sources_entries(page)
+        if not entries:
+            findings.append(("SOURCE_UNLINKED", rel))
+            continue
+        for entry in entries:
+            m = LINK_RE.fullmatch(entry.strip())
+            if not m:
+                findings.append(("SOURCE_NOT_LINK", f"{rel} -> {entry}"))
+                continue
+            target = m.group(1).strip()
+            if target not in names and target not in raw_names:
+                findings.append(("SOURCE_DANGLING", f"{rel} -> [[{target}]]"))
+
+
 def check_raw(pages, root, raw_dir, findings):
     """Cite-to-file and file-to-cite, in both directions.
 
@@ -279,6 +346,12 @@ def check_raw(pages, root, raw_dir, findings):
             if name.startswith(".") or name == "manifest.tsv":
                 continue
             archived.add(os.path.relpath(os.path.join(dirpath, name), raw_dir))
+    # A source page links its document as a wikilink, which is a citation too.
+    for page in pages.values():
+        for entry in sources_entries(page):
+            m = LINK_RE.fullmatch(entry.strip())
+            if m and f"{m.group(1).strip()}.md" in archived:
+                cited.add(f"{m.group(1).strip()}.md")
     for rel in sorted(archived - cited):
         if any(rel.startswith(d + os.sep) for d in cited_dirs):
             continue
@@ -330,15 +403,25 @@ def main() -> int:
         print(f"vault not found: {root}")
         return 2
 
+    raw_dir = os.path.abspath(os.path.expanduser(args.raw)) if args.raw else ""
+    raw_names = set()
+    if raw_dir and os.path.isdir(raw_dir):
+        for dirpath, dirnames, filenames in os.walk(raw_dir):
+            dirnames[:] = [d for d in dirnames if not d.startswith(".")]
+            for name in filenames:
+                if name.endswith(".md") and not name.startswith("."):
+                    raw_names.add(os.path.splitext(name)[0])
+
     pages = load(root)
     names = name_index(pages)
     findings = []
-    check_links(pages, names, findings)
+    check_links(pages, names, raw_names, findings)
     check_index(pages, names, findings)
     check_orphans(pages, findings)
     check_schema(pages, findings)
     check_stale(pages, findings)
-    raw_dir = os.path.abspath(os.path.expanduser(args.raw)) if args.raw else ""
+    if raw_dir:
+        check_source_links(pages, names, raw_names, findings)
     check_raw(pages, root, raw_dir, findings)
     survey = check_style(pages, root, args.new_page, findings)
 

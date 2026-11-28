@@ -120,10 +120,11 @@ A folder of drafts is its own job: inventory first, one `raw/` file per draft, o
 ## Invariants
 
 - `raw/` is immutable once written. Every correction lands on a wiki page, never on an archived source.
-- Pages point at a source with `` `raw/<file>` `` in backticks, never as a wikilink. The archive holds text, not pages, and a same-named page would make the link ambiguous.
+- Every source page's `sources:` is a wikilink to its archived note. An empty list or a path instead of a link is a lint finding, because Obsidian cannot follow either and the page then has no provenance in the graph.
 - Nothing the agent writes lands outside `wiki/`. `raw/` and `ingest/` are yours to fill.
 - Every write ends with three things: the page, its `index.md` line, its `log.md` entry. A page absent from the index is invisible to the next read.
-- Frontmatter is `title, type, status, created, updated, sources, tags`. `type` matches the directory, `status` is `seed | growing | stable`, `sources` is a list of `"[[source page]]"` strings, dates are `YYYY-MM-DD`.
+- Frontmatter is `title, type, status, created, updated, sources, tags`. `type` matches the directory, `status` is `seed | growing | stable`, dates are `YYYY-MM-DD`.
+- `sources` holds wikilinks. On a source page it points at the archived note, `"[[2026-11-28-tdac-official-faq]]"`, because the archive is inside the vault and Obsidian resolves it. On any other page it points at the source pages the claims rest on. A backticked `raw/<file>` is prose and never replaces this entry: it clicks nowhere, so the linter reports `SOURCE_NOT_LINK`.
 - Wikilink the first mention of any page that exists or should exist. A red link is a to-do, not a mistake.
 - Two pages disagreeing is information. Flag it on both with a `> [!warning] Contradiction` callout carrying the date it was left unresolved. Do not overwrite.
 - Never invent a number, date, fee, or legal requirement. When a fact decides something and no source backs it, say that in the page and in the reply.
@@ -140,7 +141,7 @@ python3 "${HERMES_HOME:-$HOME/.hermes}/skills/note-taking/wiki/scripts/wiki-lint
   --new-page "sources/2026-11-28 Title.md" --new-page "concepts/Some Page.md"
 ```
 
-Checks broken wikilinks, `[[?]]` markers, orphans, index drift, frontmatter and type mismatches, duplicate page names, pages citing a source newer than themselves, `raw/<file>` paths that are not on disk, and style counts on the pages you name. Exits 1 on anything except the style survey and the uncited-archive survey.
+Checks broken wikilinks, `[[?]]` markers, orphans, index drift, frontmatter and type mismatches, duplicate page names, pages citing a source newer than themselves, `raw/<file>` paths that are not on disk, source pages with no link to their document, `sources:` entries that are not wikilinks or resolve to nothing, and style counts on the pages you name. Exits 1 on anything except the style survey and the uncited-archive survey.
 
 Two findings are expected and neither is a failure. An image embed inside an archived text (`![[cover.jpg]]`) now resolves from anywhere in the vault, so it only shows up if the asset is missing. `index.md` predates the em-dash rule and its bullet delimiter is an em dash.
 

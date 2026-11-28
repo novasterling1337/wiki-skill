@@ -79,6 +79,52 @@ CLEAN = {
         """),
 }
 
+LINKED = {
+    "index.md": textwrap.dedent("""\
+        # Index
+
+        ## Sources
+
+        - [[2026-11-20 Clean Source]] - the filing.
+
+        ## Concepts
+
+        - [[Alpha]] - rests on the filing.
+        """),
+    "concepts/Alpha.md": textwrap.dedent("""\
+        ---
+        title: Alpha
+        type: concept
+        status: seed
+        created: 2026-11-20
+        updated: 2026-11-20
+        sources: ["[[2026-11-20 Clean Source]]"]
+        tags: [concept]
+        ---
+
+        # Alpha
+
+        Alpha rests on [[2026-11-20 Clean Source]].
+        """),
+    "sources/2026-11-20 Clean Source.md": textwrap.dedent("""\
+        ---
+        title: 2026-11-20 Clean Source
+        type: source
+        status: stable
+        created: 2026-11-20
+        updated: 2026-11-20
+        sources:
+          - "[[2026-11-20-clean-source]]"
+        tags: [source]
+        ---
+
+        # 2026-11-20 Clean Source
+
+        Filed verbatim in `raw/2026-11-20-clean-source.md`, linked through the archive note.
+        Read for [[Alpha]].
+        """),
+}
+
 DIRTY = {
     "schema.md": "# Schema\n\nIllustrative only: [[Page A]].\n",
     "index.md": "# Index\n\n- [[Dirty Page]] - one listed page.\n- [[Ghost Page]] - nothing behind it.\n",
@@ -127,6 +173,36 @@ DIRTY = {
         # 2026-11-20 Raw Citation
 
         Filed from `raw/2026-11-20-nothing-here.md`, which does not exist.
+        """),
+    "sources/2026-11-20 Backtick Source.md": textwrap.dedent("""\
+        ---
+        title: 2026-11-20 Backtick Source
+        type: source
+        status: seed
+        created: 2026-11-20
+        updated: 2026-11-20
+        sources: ["`raw/2026-11-20-somewhere.md`"]
+        tags: [source]
+        ---
+
+        # 2026-11-20 Backtick Source
+
+        A path reads fine in prose and clicks nowhere.
+        """),
+    "sources/2026-11-20 Ghost Link.md": textwrap.dedent("""\
+        ---
+        title: 2026-11-20 Ghost Link
+        type: source
+        status: seed
+        created: 2026-11-20
+        updated: 2026-11-20
+        sources: ["[[No Such Document]]"]
+        tags: [source]
+        ---
+
+        # 2026-11-20 Ghost Link
+
+        Points at a document that was never filed.
         """),
     "entities/Wrong Layer.md": textwrap.dedent("""\
         ---
@@ -183,6 +259,18 @@ def main():
         if code != 0:
             failures.append(f"clean vault exited {code}")
 
+        linked = os.path.join(tmp, "linked")
+        build(linked, LINKED)
+        linked_archive = os.path.join(tmp, "linked-archive")
+        os.makedirs(linked_archive)
+        with open(os.path.join(linked_archive, "2026-11-20-clean-source.md"), "w", encoding="utf-8") as fh:
+            fh.write("# Clean Source\n\nThe document itself.\n")
+        code, out = run(linked, ["--raw", linked_archive])
+        if out["findings"]:
+            failures.append(f"linked vault reported {out['findings']}")
+        if code != 0:
+            failures.append(f"linked vault exited {code}")
+
         dirty = os.path.join(tmp, "dirty")
         build(dirty, DIRTY)
         archive = os.path.join(tmp, "archive")
@@ -190,7 +278,8 @@ def main():
         code, out = run(dirty, ["--new-page", "concepts/Dirty Page.md", "--raw", archive])
         codes = {f["code"] for f in out["findings"]}
         expected = {"LINK", "MARKER", "INDEX_MISSING", "INDEX_DANGLING",
-                    "ORPHAN", "SCHEMA", "DUPLICATE", "STALE", "STYLE", "RAW_MISSING"}
+                    "ORPHAN", "SCHEMA", "DUPLICATE", "STALE", "STYLE", "RAW_MISSING",
+                    "SOURCE_UNLINKED", "SOURCE_NOT_LINK", "SOURCE_DANGLING"}
         missing = expected - codes
         if missing:
             failures.append(f"dirty vault missed checks: {sorted(missing)}")
@@ -202,7 +291,8 @@ def main():
             print(f"FAIL {line}")
         return 1
     print("PASS clean vault: 0 findings")
-    print("PASS dirty vault: all 10 finding classes reported, exit 1")
+    print("PASS linked vault: 0 findings with a real archive and both citation forms")
+    print("PASS dirty vault: all 13 finding classes reported, exit 1")
     return 0
 
 
