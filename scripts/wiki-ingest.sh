@@ -22,8 +22,9 @@
 #
 # bash 3.2 only (no mapfile, no negative array indices): cron inherits the stock shell.
 #
-# This file lives in the skill repo (scripts/), next to wiki-lint.py. Cron runs it
-# from there by absolute path, so there is no copy to drift.
+# This file is canonical here, in the skill repo, next to wiki-lint.py. Cron resolves
+# script names under $HERMES_HOME/scripts and refuses paths outside it, so run
+# scripts/install.sh after editing this file: it copies and checks the hash.
 #
 # usage: wiki-ingest.sh [--dry-run]
 # exits: 0 nothing to do, or everything filed
