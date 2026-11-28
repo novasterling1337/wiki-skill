@@ -8,6 +8,7 @@ Exits 0 when a clean vault passes and a planted-fault vault reports all ten
 finding classes, non-zero otherwise. No network, no touch to a real vault.
 """
 
+import hashlib
 import json
 import os
 import subprocess
@@ -31,6 +32,28 @@ CLEAN = {
 
         - [[Alpha]] - first concept.
         - [[Beta]] - second concept.
+
+        ## Maps
+
+        - [[Core]] - the only topic.
+        """),
+    "maps/Core.md": textwrap.dedent("""\
+        ---
+        title: Core
+        type: map
+        status: growing
+        created: 2026-11-21
+        updated: 2026-11-21
+        sources: []
+        tags: [map]
+        topics: [Core]
+        ---
+
+        # Core
+
+        - [[2026-11-20 Clean Source]]: the filing.
+        - [[Alpha]]: first concept.
+        - [[Beta]]: second concept.
         """),
     "sources/2026-11-20 Clean Source.md": textwrap.dedent("""\
         ---
@@ -41,6 +64,7 @@ CLEAN = {
         updated: 2026-11-20
         sources: []
         tags: [source]
+        topics: [Core]
         ---
 
         # 2026-11-20 Clean Source
@@ -56,6 +80,7 @@ CLEAN = {
         updated: 2026-11-21
         sources: ["[[2026-11-20 Clean Source]]"]
         tags: [concept]
+        topics: [Core]
         ---
 
         # Alpha
@@ -69,8 +94,9 @@ CLEAN = {
         status: growing
         created: 2026-11-21
         updated: 2026-11-21
-        sources: []
+        sources: ["[[2026-11-20 Clean Source]]"]
         tags: [concept]
+        topics: [Core]
         ---
 
         # Beta
@@ -90,6 +116,27 @@ LINKED = {
         ## Concepts
 
         - [[Alpha]] - rests on the filing.
+
+        ## Maps
+
+        - [[Core]] - the only topic.
+        """),
+    "maps/Core.md": textwrap.dedent("""\
+        ---
+        title: Core
+        type: map
+        status: growing
+        created: 2026-11-20
+        updated: 2026-11-20
+        sources: []
+        tags: [map]
+        topics: [Core]
+        ---
+
+        # Core
+
+        - [[2026-11-20 Clean Source]]: the filing.
+        - [[Alpha]]: rests on the filing.
         """),
     "concepts/Alpha.md": textwrap.dedent("""\
         ---
@@ -100,6 +147,7 @@ LINKED = {
         updated: 2026-11-20
         sources: ["[[2026-11-20 Clean Source]]"]
         tags: [concept]
+        topics: [Core]
         ---
 
         # Alpha
@@ -116,6 +164,7 @@ LINKED = {
         sources:
           - "[[2026-11-20-clean-source]]"
         tags: [source]
+        topics: [Core]
         ---
 
         # 2026-11-20 Clean Source
@@ -158,6 +207,7 @@ DIRTY = {
 
         Points at [[Nowhere Page]], uses an em dash \u2014 like this; and a #tag.
         Marker abuse: [[?]].
+        An unsourced premise [?].
         """),
     "sources/2026-11-20 Raw Citation.md": textwrap.dedent("""\
         ---
@@ -285,6 +335,52 @@ def main():
             failures.append(f"dirty vault missed checks: {sorted(missing)}")
         if code != 1:
             failures.append(f"dirty vault exited {code}, expected 1")
+        if out["gap_survey"].get("concepts/Dirty Page.md") != 1:
+            failures.append(f"gap survey counted {out['gap_survey']}, expected 1 for the plain [?] and none for the [[?]] link")
+
+        # An archive carries a provenance paragraph the manifest never hashed, so
+        # the check reconciles the body and still catches a document that changed.
+        drift = os.path.join(tmp, "drift")
+        build(drift, {"index.md": "# Index\n", "schema.md": "# Schema\n"})
+        drift_archive = os.path.join(tmp, "drift-archive")
+        os.makedirs(drift_archive)
+        body = "# Document\n\nThe body as filed.\n"
+        rows = [
+            ("2026-11-20-plain.md", body, body),
+            ("2026-11-20-headered.md", "Source: filed for the test.\n\n" + body, body),
+            ("2026-11-20-changed.md", "# Document\n\nEdited after filing.\n", body),
+        ]
+        with open(os.path.join(drift_archive, "manifest.tsv"), "w", encoding="utf-8") as fh:
+            for name, on_disk, hashed in rows:
+                with open(os.path.join(drift_archive, name), "w", encoding="utf-8") as doc:
+                    doc.write(on_disk)
+                fh.write("\t".join([
+                    hashlib.sha256(hashed.encode()).hexdigest(),
+                    name, "2026-11-20", name,
+                ]) + "\n")
+        code, out = run(drift, ["--raw", drift_archive])
+        drift_codes = [f["code"] for f in out["findings"] if f["code"] != "RAW_UNCITED"]
+        if drift_codes != ["RAW_DRIFT"]:
+            failures.append(f"drift vault reported {out['findings']}, expected one RAW_DRIFT on the edited document")
+        elif "changed.md" not in out["findings"][0]["detail"]:
+            failures.append(f"drift vault flagged the wrong file: {out['findings'][0]['detail']}")
+        if code != 0:
+            failures.append(f"drift vault exited {code}, expected 0: drift is reported, not fatal")
+
+        # Two-hop evidence: a concept rests on a source page, not on the raw file,
+        # so the date that matters is the document at the end of the chain.
+        chain = os.path.join(tmp, "chain")
+        build(chain, {
+            "index.md": "# Index\n\n- [[Fresh Reach]] - read after the document.\n- [[Old Reach]] - read before it.\n- [[2026-11-25 Doc]] - the filing.\n",
+            "maps/Core.md": "---\ntitle: Core\ntype: map\nstatus: growing\ncreated: 2026-11-25\nupdated: 2026-11-25\nsources: []\ntags: [map]\ntopics: [Core]\n---\n\n# Core\n\n- [[Fresh Reach]]\n- [[Old Reach]]\n- [[2026-11-25 Doc]]\n",
+            "sources/2026-11-25 Doc.md": "---\ntitle: 2026-11-25 Doc\ntype: source\nstatus: stable\ncreated: 2026-11-25\nupdated: 2026-11-25\nsources: [\"[[2026-11-25-raw-doc]]\"]\ntags: [source]\ntopics: [Core]\n---\n\n# 2026-11-25 Doc\n\nBody.\n",
+            "concepts/Fresh Reach.md": "---\ntitle: Fresh Reach\ntype: concept\nstatus: growing\ncreated: 2026-11-25\nupdated: 2026-11-25\nsources: [\"[[2026-11-25 Doc]]\"]\ntags: [concept]\ntopics: [Core]\n---\n\n# Fresh Reach\n\nRead on the same day.\n",
+            "concepts/Old Reach.md": "---\ntitle: Old Reach\ntype: concept\nstatus: growing\ncreated: 2026-11-20\nupdated: 2026-11-20\nsources: [\"[[2026-11-25 Doc]]\"]\ntags: [concept]\ntopics: [Core]\n---\n\n# Old Reach\n\nRead before the document arrived, and never re-read.\n",
+        })
+        code, out = run(chain, [])
+        stale = [f["detail"] for f in out["findings"] if f["code"] == "STALE"]
+        if len(stale) != 1 or "Old Reach" not in stale[0]:
+            failures.append(f"chain vault stale findings {stale}, expected one on concepts/Old Reach.md")
 
     if failures:
         for line in failures:
@@ -293,6 +389,9 @@ def main():
     print("PASS clean vault: 0 findings")
     print("PASS linked vault: 0 findings with a real archive and both citation forms")
     print("PASS dirty vault: all 13 finding classes reported, exit 1")
+    print("PASS gap survey: a plain [?] counted, a [[?]] link not")
+    print("PASS drift vault: a provenance paragraph forgiven, an edited document reported, exit 0")
+    print("PASS chain vault: staleness followed through the source page to the document behind it")
     return 0
 
 

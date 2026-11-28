@@ -136,6 +136,8 @@ Read the findings, fix what is unambiguous, ask about the rest. Report counts be
 
 Placement is part of what it checks, because nothing else can: a page with no `topics:`, a topic with no map, a page its own map does not list, and a concept, entity, idea or synthesis that cites no source.
 
+Two numbers in a clean run are worth reading rather than skipping. The stale check follows `sources:` to the raw document, so it catches a concept page written before the document behind it, and a source page corrected after the pages resting on it. The gap survey counts `[?]` markers per page: those are the premises the vault itself says it cannot back, and the count is the only coverage measure it has.
+
 ### Questions about the vault itself: "where does X live", "what is in here"
 
 Read `index.md` and answer. Structure questions do not write.
@@ -182,7 +184,9 @@ python3 "${HERMES_HOME:-$HOME/.hermes}/skills/note-taking/wiki/scripts/wiki-lint
   --new-page "sources/2026-11-28 Title.md" --new-page "concepts/Some Page.md"
 ```
 
-Checks broken wikilinks, `[[?]]` markers, orphans, index drift, frontmatter and type mismatches, duplicate page names, pages citing a source newer than themselves, `raw/<file>` paths that are not on disk, source pages with no link to their document, `sources:` entries that are not wikilinks or resolve to nothing, pages with no `topics:`, topics with no map, pages missing from their own map, concept, entity, idea and synthesis pages with an empty `sources:`, and style counts on the pages you name. Exits 1 on anything except the style survey and the uncited-archive survey.
+Checks broken wikilinks, `[[?]]` markers, orphans, index drift, frontmatter and type mismatches, duplicate page names, pages older than the evidence under them (followed through the source pages they cite to the raw document), `raw/<file>` paths that are not on disk, source pages with no link to their document, `sources:` entries that are not wikilinks or resolve to nothing, pages with no `topics:`, topics with no map, pages missing from their own map, concept, entity, idea and synthesis pages with an empty `sources:`, archived sources whose content no longer matches the manifest hash, `[?]` counts per page, and style counts on the pages you name. Exits 1 on anything except the style survey, the uncited-archive survey, the manifest-drift survey and the gap survey.
+
+The manifest hashes the dropped document, and an archive is allowed to carry one provenance paragraph above it. The check strips that paragraph when it opens with `Source:` or `Dropped into`, so a reconcile means the body is byte-identical; any other difference is reported as drift. One archive in this vault carried exactly such a header, 171 bytes, and the body under it hashed to the manifest value.
 
 Two findings are expected and neither is a failure. An image embed inside an archived text (`![[cover.jpg]]`) now resolves from anywhere in the vault, so it only shows up if the asset is missing. `index.md` predates the em-dash rule and its bullet delimiter is an em dash.
 

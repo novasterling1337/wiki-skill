@@ -10,9 +10,15 @@ Checks
   orphans    content pages with no inbound wikilink from another page
   schema     frontmatter keys, type vs directory, title vs filename vs H1,
              status vocabulary, date format, duplicate page names
-  stale      a page whose `updated` predates the newest source it cites
-  raw        `raw/<file>` cited by a page but absent from the archive, and
-             archived files that no page cites (reported, not fatal)
+  stale      a page whose `updated` predates the newest evidence under it,
+             followed through the source pages it cites down to the raw
+             documents, so a corrected source page re-dates what rests on it
+  gaps       `[?]` markers per page, the premises a page flags as unsourced:
+             a survey, never fatal, and the only coverage number the vault has
+  raw        `raw/<file>` cited by a page but absent from the archive,
+             archived files that no page cites, and archived files whose
+             content no longer matches the sha256 in manifest.tsv (the last
+             two reported, not fatal: neither is an agent's to repair)
   sources    a source page with no link to its document, a `sources:` entry that
              is a backticked path rather than a wikilink, or a wikilink that
              resolves to neither a page nor an archived note
@@ -37,6 +43,7 @@ Exit 1 when anything other than the style survey is reported.
 
 import argparse
 import glob
+import hashlib
 import json
 import os
 import re
@@ -68,6 +75,7 @@ H1_RE = re.compile(r"^#\s+(.+?)\s*$", re.M)
 DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 DATE_PREFIX_RE = re.compile(r"^\d{4}-\d{2}-\d{2}[- ]+")
 RAW_REF_RE = re.compile(r"`raw/([^`\n]+)`")
+GAP_RE = re.compile(r"(?<!\[)\[\?\](?!\])")
 
 SECTIONS = [
     ("LINK", "links"),
@@ -80,9 +88,10 @@ SECTIONS = [
     ("ORPHAN", "orphans"),
     ("SCHEMA", "schema"),
     ("DUPLICATE", "duplicate page names"),
-    ("STALE", "stale"),
+    ("STALE", "stale: page older than the evidence under it"),
     ("RAW_MISSING", "raw: cited but missing"),
     ("RAW_UNCITED", "raw: archived but never cited"),
+    ("RAW_DRIFT", "raw: content no longer matches the manifest"),
     ("SOURCE_UNLINKED", "sources: page carries no link to its document"),
     ("SOURCE_NOT_LINK", "sources: entry is not a [[wikilink]]"),
     ("SOURCE_DANGLING", "sources: link resolves to nothing"),
@@ -255,20 +264,71 @@ def check_schema(pages, findings):
             findings.append(("DUPLICATE", f"{key}: {', '.join(sorted(rels))}"))
 
 
-def check_stale(pages, findings):
-    for rel in content_rels(pages):
-        page = pages[rel]
-        updated = iso(page["fm"].get("updated", ""))
-        if not updated:
-            continue
+def raw_note_date(name: str):
+    """The date a raw note's filename carries, or None."""
+    if not DATE_PREFIX_RE.match(name):
+        return None
+    try:
+        return date.fromisoformat(name[:10])
+    except ValueError:
+        return None
+
+
+def evidence_dates(pages, raw_names):
+    """{rel: date} the newest thing a page rests on, followed to the raw documents.
+
+    A concept page cites source pages, never raw files, and a one-hop check
+    compares it to the ingest date of its own source page. Those two dates are
+    the same day by construction, so the check could not fire. What matters is
+    the newest document at the end of the chain, plus the last correction to
+    any page in it: a source page rewritten after the concept page was written
+    is exactly the case the page has to be re-read for.
+
+    Resolved with a memo and a per-path seen set, so a citation cycle stops
+    instead of recursing.
+    """
+    by_name = {}
+    for rel, page in pages.items():
+        by_name.setdefault(page["name"], []).append(rel)
+    memo = {}
+
+    def newest(rel, seen):
+        if rel in memo:
+            return memo[rel]
+        page = pages.get(rel)
+        if page is None or rel in seen:
+            return None
+        seen = seen | {rel}
+        best = None
         for target in wikilinks(page["fm"].get("sources", "")):
-            cited = [p for p in pages.values() if p["name"] == target and p["layer"] == "sources"]
-            for src in cited:
-                created = iso(src["fm"].get("created", ""))
-                if created and created > updated:
-                    findings.append(
-                        ("STALE", f"{rel} updated {updated} but cites [[{target}]] created {created}")
-                    )
+            if target in raw_names:
+                found = raw_note_date(target)
+            else:
+                found = None
+                for hit in by_name.get(target, []):
+                    for cand in (iso(pages[hit]["fm"].get("updated", "")),
+                                 newest(hit, seen)):
+                        if cand and (not found or cand > found):
+                            found = cand
+            if found and (not best or found > best):
+                best = found
+        memo[rel] = best
+        return best
+
+    return {rel: newest(rel, set()) for rel in pages}
+
+
+def check_evidence(pages, raw_names, findings):
+    """A page written before the evidence under it changed is a stale reading."""
+    evidence = evidence_dates(pages, raw_names)
+    for rel in content_rels(pages):
+        updated = iso(pages[rel]["fm"].get("updated", ""))
+        newest = evidence.get(rel)
+        if not updated or not newest or newest <= updated:
+            continue
+        findings.append(
+            ("STALE", f"{rel} updated {updated} but its evidence is dated {newest}")
+        )
 
 
 def list_entries(page, key):
@@ -420,6 +480,84 @@ def check_raw(pages, root, raw_dir, findings):
         findings.append(("RAW_UNCITED", f"raw/{rel}"))
 
 
+HEADER_PREFIXES = ("Source:", "Dropped into")
+
+
+def strip_provenance(blob: bytes) -> bytes:
+    """The archived body with the provenance paragraph taken off the top.
+
+    The filing rules ask for one provenance line above the verbatim body, so an
+    archive is the dropped document plus a header the manifest never hashed.
+    Only a first paragraph that opens with one of the recorded provenance forms
+    is stripped: anything else stays in the comparison, because an unrecognised
+    header is drift the check should report rather than forgive.
+    """
+    try:
+        text = blob.decode("utf-8")
+    except UnicodeDecodeError:
+        return blob
+    head, sep, rest = text.partition("\n\n")
+    if sep and head.lstrip().startswith(HEADER_PREFIXES):
+        return rest.encode("utf-8")
+    return blob
+
+
+def check_raw_drift(raw_dir, findings):
+    """Re-hash every archived source against the manifest written at archive time.
+
+    The manifest was a receipt that nothing has ever read back. A file edited by
+    accident, truncated by a sync fault, or replaced by a re-export still has
+    its name, so every page citing it reads as intact while resting on text
+    that changed under it. Reported, not fatal: the archive is not an agent's
+    to repair, and a mismatch is a fact to raise, not a page to rewrite.
+
+    Columns are sha256, original name, date, archived path. The hash is of the
+    dropped document, so an archive that carries a provenance paragraph is
+    reconciled by stripping that paragraph first: one archive in this vault did
+    exactly that, and the header was provably its only difference.
+    """
+    manifest = os.path.join(raw_dir, "manifest.tsv")
+    if not os.path.isfile(manifest):
+        return
+    with open(manifest, encoding="utf-8", errors="replace") as fh:
+        for line in fh:
+            cols = line.rstrip("\n").split("\t")
+            if len(cols) < 4:
+                continue
+            want, archived = cols[0].strip(), cols[3].strip()
+            if not want or not archived:
+                continue
+            path = os.path.join(raw_dir, archived)
+            if not os.path.isfile(path):
+                findings.append(("RAW_DRIFT", f"raw/{archived} is in the manifest but not on disk"))
+                continue
+            with open(path, "rb") as f:
+                blob = f.read()
+            got = hashlib.sha256(blob).hexdigest()
+            if got == want:
+                continue
+            body = strip_provenance(blob)
+            if body is not blob and hashlib.sha256(body).hexdigest() == want:
+                continue  # a provenance paragraph, not a changed document
+            findings.append(
+                ("RAW_DRIFT", f"raw/{archived} hashes {got[:12]}, manifest says {want[:12]}")
+            )
+
+
+def gap_counts(pages):
+    """{rel: n} of `[?]` markers, the premises a page flags as unsourced.
+
+    The markers exist so a page can state what it cannot back. Nothing counted
+    them, so the cheapest coverage number in the vault was invisible.
+    """
+    out = {}
+    for rel in content_rels(pages):
+        n = len(GAP_RE.findall(pages[rel]["body"]))
+        if n:
+            out[rel] = n
+    return out
+
+
 def style_counts(text):
     return {
         "em-dash": text.count("\u2014"),
@@ -482,14 +620,18 @@ def main() -> int:
     check_topics(pages, findings)
     check_orphans(pages, findings)
     check_schema(pages, findings)
-    check_stale(pages, findings)
+    check_evidence(pages, raw_names, findings)
     check_claim_sources(pages, findings)
     if raw_dir:
         check_source_links(pages, names, raw_names, findings)
     check_raw(pages, root, raw_dir, findings)
+    if raw_dir:
+        check_raw_drift(raw_dir, findings)
     survey = check_style(pages, root, args.new_page, findings)
+    gaps = gap_counts(pages)
 
     counts = {d: sum(1 for p in pages.values() if p["layer"] == d) for d in CONTENT_DIRS}
+    optional = ("STYLE", "RAW_UNCITED", "RAW_DRIFT")
 
     if args.json:
         print(json.dumps({
@@ -499,8 +641,9 @@ def main() -> int:
             "layers": counts,
             "findings": [{"code": c, "detail": d} for c, d in findings],
             "style_survey": survey,
+            "gap_survey": gaps,
         }, indent=2))
-        return 1 if any(c not in ("STYLE", "RAW_UNCITED") for c, _ in findings) else 0
+        return 1 if any(c not in optional for c, _ in findings) else 0
 
     print(f"vault: {root}")
     print(f"pages: {len(pages)}  ({'  '.join(f'{k} {v}' for k, v in counts.items())})")
@@ -521,8 +664,15 @@ def main() -> int:
             print(f"{rel} -> {bad}")
         if len(survey) > 12:
             print(f"... and {len(survey) - 12} more")
+    if gaps:
+        ranked = sorted(gaps.items(), key=lambda kv: (-kv[1], kv[0]))
+        print(f"\n-- gap survey ([?] markers, {sum(gaps.values())} across {len(gaps)} page(s)) --")
+        for rel, n in ranked[:12]:
+            print(f"{n:3d}  {rel}")
+        if len(ranked) > 12:
+            print(f"... and {len(ranked) - 12} more")
 
-    errors = sum(1 for c, _ in findings if c not in ("STYLE", "RAW_UNCITED"))
+    errors = sum(1 for c, _ in findings if c not in optional)
     print(f"\n{errors} finding(s)")
     return 1 if errors else 0
 
