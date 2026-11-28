@@ -45,6 +45,7 @@ Wiki/            the vault, opened in Obsidian
   ingest/        drop zone, documents wait here
   raw/           sources, verbatim and immutable
   wiki/          the agent's pages
+    maps/        one entry point per topic
 ```
 
 The separation that matters is `wiki/` against the other two. Pages are what the agent reasons over and cites, and a source sitting among them enters every search result and backlink panel for no gain. Keeping `raw/` and `ingest/` in the same vault is deliberate: you drop documents and read sources from Obsidian without a second window.
@@ -64,11 +65,14 @@ Orientation only, `schema.md` is authoritative.
 | `raw/` | the source verbatim: `*.md` at its root, `assets/` for images embedded in them, `originals/` for binary documents, `duplicates/` for repeat drops | you, immutable |
 | `ingest/` | the drop zone. Documents land here, the cron job empties it | you |
 | `wiki/sources/` | one page per ingested source: what it establishes, what it does not cover | agent |
-| `wiki/entities/` | named things: countries, agencies, people, products | agent |
-| `wiki/concepts/` | mechanisms that outlive any one entity | agent |
+| `wiki/entities/` | named things: countries, agencies, people, products, named beings | agent |
+| `wiki/concepts/` | mechanisms and categories: one page per idea, durable across sources. A single-source concept page is normal | agent |
 | `wiki/ideas/` | business and product concepts, each with open questions | agent |
-| `wiki/syntheses/` | answers worth keeping, filed back instead of left in chat | agent |
+| `wiki/syntheses/` | compositions whose subject is a question or a comparison: the integrated position, an analysis, an answer worth keeping | agent |
+| `wiki/maps/` | one page per topic, the entry point a human browses | agent |
 | `wiki/index.md`, `wiki/log.md`, `wiki/schema.md` | control: catalog, chronology, rules | agent |
+
+Two axes, and only one of them is a folder. The folder encodes page type and the linter enforces it. The topic is metadata (`topics:`) resolved against `wiki/maps/`, so a page can belong to Travel and Identity at once and splitting a topic moves no files.
 
 Page paths below are relative to `wiki/`, which is what the linter is pointed at. Source citations are written from the vault root (`raw/<file>`), because that is how they read to a human opening the vault.
 
@@ -81,10 +85,20 @@ Page paths below are relative to `wiki/`, which is what the linter is pointed at
 3. Write `raw/<date>-<slug>.md`: one provenance line, then the body verbatim, typos and all. This file is immutable from here on. A binary document (pdf, docx, xlsx, pptx, epub, or an image that is the document itself) is moved untouched to `raw/originals/` instead of being transcribed, and the source page points at the original.
 4. Write `sources/<date> <Title>.md`: what it establishes, what it does not cover, how strong the provenance is.
 5. Write or update every page the claims touch in `entities/`, `concepts/`, `ideas/`. Split by mechanism, not by the source's own headings.
-6. Update `index.md`, one line per new page, and append `## [YYYY-MM-DD] ingest | <title>` to `log.md`.
-7. Run the lint below on the pages you wrote, fix what it reports, then report what was filed as a small table by layer plus any delta found between the source and the paste.
+6. Set `topics:` on every page you wrote or touched, then add each one to each named map with a one-line reason. If the topic has no map yet, create `maps/<Topic>.md` in this same pass: an orientation line, the pages by layer, and what the topic is still missing. A topic without a map is a lint failure, and so is a page its own map does not list.
+7. Update `index.md`, one line per new page, and append `## [YYYY-MM-DD] ingest | <title>` to `log.md`.
+8. Run the lint below on the pages you wrote, fix what it reports, then report what was filed as a small table by layer plus any delta found between the source and the paste.
 
 Before the first ingest of a session, read `references/ingest.md`. It carries the procedures that decide whether the filing is right: recomputing arithmetic, `[?]` for an unsourced premise, commercial interest, moving a corpus of drafts in, retrieving a blocked source, provenance strength.
+
+### Apple Notes as a source
+
+Mario's standing convention: every note filed from Apple Notes gets the text `#wikid` appended to its body, so he can see at a glance which notes have been processed. Do it as the last step of the filing, after the pages and the lint, and verify with `note.body().indexOf('#wikid') >= 0`.
+
+- Append, never rewrite. `n.body = n.body() + '<div>#wikid</div>'` preserves the title line, so the derived note name does not change. Setting a body without the title line renames the note.
+- Notes re-serialises the HTML on write, so the body grows by a few hundred characters. Diff the plaintext before and after, not the byte count, and confirm the tables (`<object>`) survive.
+- His `Wiki'd` folder is a **smart folder**, not a container. Notes cannot be moved into it (`move` trashes them), and its query is not exposed to scripting: adding `#wikid` does not make the folder list a note. Do not treat the folder's contents as the record of what has been filed. The tag text and `log.md` are the record.
+- Never archive his identifying details. When a note carries a company name, phone number, address, or a question written for a named person, file a redacted copy with each removal marked inline, and say on the source page and in the reply that the archived copy is not verbatim.
 
 ### Draining the drop zone (cron)
 
@@ -106,10 +120,11 @@ It takes the ingest job's lock (`$STATE/wiki-ingest.lock.d`), so a repair pass n
 
 ### Query: "what do we know about X", "compare A and B"
 
-1. `index.md` first, then the pages it points to. Do not grep the vault before reading the index. The index is the map and it is kept current.
-2. Answer with citations by page name.
-3. If the answer is worth keeping (a comparison, a synthesis, a connection found), file it in `syntheses/` with its index line and log entry. An answer that stays in chat does not compound.
-4. Whatever the wiki does not support is said out loud, and marked `[?]` if it gets written.
+1. `index.md` first, then the pages it points to. Do not grep the vault before reading the index. The index catalogs by type and it is kept current.
+2. For a domain question, open the topic's map next. The map holds the whole topic in one place and ends with its gaps, so read it before drilling into pages.
+3. Answer with citations by page name.
+4. If the answer is worth keeping (a comparison, a synthesis, a connection found), file it in `syntheses/` with its index line, its `topics:`, its lines in every map it names, and a log entry. An answer that stays in chat does not compound.
+5. Whatever the wiki does not support is said out loud, and marked `[?]` if it gets written.
 
 ### Lint: "lint the wiki", "health check"
 
@@ -119,9 +134,24 @@ python3 "${HERMES_HOME:-$HOME/.hermes}/skills/note-taking/wiki/scripts/wiki-lint
 
 Read the findings, fix what is unambiguous, ask about the rest. Report counts before and after. A clean run is a finding worth stating.
 
+Placement is part of what it checks, because nothing else can: a page with no `topics:`, a topic with no map, a page its own map does not list, and a concept, entity, idea or synthesis that cites no source.
+
 ### Questions about the vault itself: "where does X live", "what is in here"
 
 Read `index.md` and answer. Structure questions do not write.
+
+### Structural review: "is this the right folder", "should the structure be different"
+
+Analyze only. A structure question is answered, not acted on, and no page moves until the user picks an option. The question is placement and the lint cannot answer it.
+
+1. Read `schema.md` and `index.md`. The layer definitions in the schema are the standard every page is judged against, not a taxonomy you invent for the review.
+2. Run the full lint. A clean vault is the normal starting state for this question, because the lint checks form and never placement. Report it in one line and move on instead of treating zero findings as an answer.
+3. Build the link graph before forming an opinion. Count inbound links per page, and outbound links excluding its own source page. A page whose only outbound edge is its source and whose only inbound edge is `index.md` is a leaf, and a single-source leaf is an analysis of that source rather than a shared concept. That distinction decides most placement calls, and it is invisible in the page text.
+4. Group the pages by domain by hand, then count pages and words per domain. A layer holding several unrelated domains in one flat folder is the finding, and the counts are how it gets shown rather than asserted.
+5. Check the signals the lint ignores: an `index.md` line describing a page as "the synthesis" while it sits in `concepts/`, headings like `The numbers, checked` or `Why it survives anyway`, an identical `sources:` list repeated across four or more pages, a layer that is empty while an obvious member sits elsewhere. Each is a page filed by shape rather than by claim.
+6. Answer with the verdict first, then a per-page keep, move, merge or retype table, then the structural options with the cost of each. Close on the single decision that unblocks the rest, because a structure review that ends in an open question leaves every page where it was.
+
+`references/placement.md` carries the layer fit test, the misfile shapes to look for, and the structural options for a folder that has outgrown being flat.
 
 ### Moving a corpus in
 
@@ -130,10 +160,11 @@ A folder of drafts is its own job: inventory first, one `raw/` file per draft, o
 ## Invariants
 
 - `raw/` is immutable once written. Every correction lands on a wiki page, never on an archived source.
-- Every source page's `sources:` is a wikilink to its archived note. An empty list or a path instead of a link is a lint finding, because Obsidian cannot follow either and the page then has no provenance in the graph.
+- Every source page's `sources:` is a wikilink to its archived note. A path instead of a link is a lint finding, because Obsidian cannot follow it. An empty list on a concept, entity, idea or synthesis page is now a finding too (`SOURCES_EMPTY`), because that page asserts without provenance. Maps are exempt.
 - Nothing the agent writes lands outside `wiki/`. `raw/` and `ingest/` are yours to fill.
-- Every write ends with three things: the page, its `index.md` line, its `log.md` entry. A page absent from the index is invisible to the next read.
-- Frontmatter is `title, type, status, created, updated, sources, tags`. `type` matches the directory, `status` is `seed | growing | stable`, dates are `YYYY-MM-DD`.
+- Every write ends with four things: the page, its `index.md` line, its line in every map its `topics:` names, its `log.md` entry. A page absent from the index is invisible to the next read, and a page absent from its map is invisible to a human browsing.
+- A folder means page type and nothing else. Topic never becomes a folder, because a page can sit in two topics and a folder cannot hold it in both.
+- Frontmatter is `title, type, status, created, updated, sources, tags, topics`. `type` matches the directory, `status` is `seed | growing | stable`, dates are `YYYY-MM-DD`, `topics` names at least one entry in `maps/`.
 - `sources` holds wikilinks. On a source page it points at the archived note, `"[[2026-11-28-tdac-official-faq]]"`, because the archive is inside the vault and Obsidian resolves it. On any other page it points at the source pages the claims rest on. A backticked `raw/<file>` is prose and never replaces this entry: it clicks nowhere, so the linter reports `SOURCE_NOT_LINK`.
 - Wikilink the first mention of any page that exists or should exist. A red link is a to-do, not a mistake.
 - Two pages disagreeing is information. Flag it on both with a `> [!warning] Contradiction` callout carrying the date it was left unresolved. Do not overwrite.
@@ -151,7 +182,7 @@ python3 "${HERMES_HOME:-$HOME/.hermes}/skills/note-taking/wiki/scripts/wiki-lint
   --new-page "sources/2026-11-28 Title.md" --new-page "concepts/Some Page.md"
 ```
 
-Checks broken wikilinks, `[[?]]` markers, orphans, index drift, frontmatter and type mismatches, duplicate page names, pages citing a source newer than themselves, `raw/<file>` paths that are not on disk, source pages with no link to their document, `sources:` entries that are not wikilinks or resolve to nothing, and style counts on the pages you name. Exits 1 on anything except the style survey and the uncited-archive survey.
+Checks broken wikilinks, `[[?]]` markers, orphans, index drift, frontmatter and type mismatches, duplicate page names, pages citing a source newer than themselves, `raw/<file>` paths that are not on disk, source pages with no link to their document, `sources:` entries that are not wikilinks or resolve to nothing, pages with no `topics:`, topics with no map, pages missing from their own map, concept, entity, idea and synthesis pages with an empty `sources:`, and style counts on the pages you name. Exits 1 on anything except the style survey and the uncited-archive survey.
 
 Two findings are expected and neither is a failure. An image embed inside an archived text (`![[cover.jpg]]`) now resolves from anywhere in the vault, so it only shows up if the asset is missing. `index.md` predates the em-dash rule and its bullet delimiter is an em dash.
 
@@ -163,4 +194,7 @@ Two findings are expected and neither is a failure. An image embed inside an arc
 - Do not run git inside the vault. It is an iCloud-synced tree and a `.git` directory there fights the sync daemon. If history is wanted, the worktree lives outside iCloud with `GIT_DIR` pointing at a bare repo there.
 - This vault is the store on disk. Do not go looking for a sync service behind it, and do not read an error from a dead endpoint as "the store is empty".
 - A digest is not a source. When a summary is pasted, fetch the original, compare, and report the drift while filing.
+- Do not add a page without adding it to its map in the same pass. The weekly job will find it, but the repair session costs a model run to do what a single line would have done.
+- Do not rename a map file. The filename is the topic's identity: every page says `topics: [Travel]`, and renaming `maps/Travel.md` turns each of them into `TOPIC_NO_MAP`. Change the pages and the map together, or not at all.
+- Do not put content in `maps/`. A map is an index with reasons, not a place to argue. Content goes in a concept, an idea or a synthesis, and the map links to it.
 - Semicolons creep in through long parenthetical lists of tools or studies. Run the style check rather than eyeballing it.

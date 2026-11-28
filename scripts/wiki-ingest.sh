@@ -10,7 +10,7 @@
 # Contract, from the vault's own schema.md. One Obsidian vault, three folders:
 #   Wiki/ingest/            drop zone. Files land here, cron empties it.
 #   Wiki/raw/               immutable archive: *.md, assets/, originals/, duplicates/, manifest.tsv
-#   Wiki/wiki/              pages: sources/, entities/, concepts/, ideas/, syntheses/, index, log, schema
+#   Wiki/wiki/              pages: sources/, entities/, concepts/, ideas/, syntheses/, maps/, index, log, schema
 #
 # Behaviour
 #   - names starting with _ or . are ignored (park something without ingesting it)
@@ -197,7 +197,7 @@ Ingest the documents waiting in the wiki drop zone. Work only from the files nam
 
 Paths. One Obsidian vault, three folders.
   vault        $ROOT
-  pages        $PAGES          (sources/, entities/, concepts/, ideas/, syntheses/, index.md, log.md, schema.md)
+  pages        $PAGES          (sources/, entities/, concepts/, ideas/, syntheses/, maps/, index.md, log.md, schema.md)
   raw archive  $RAW            (immutable: *.md, assets/, originals/, duplicates/, manifest.tsv)
   drop zone    $INGEST
   manifest     $MANIFEST
@@ -214,7 +214,8 @@ For each document in the queue:
 3. Append one tab-separated row to the manifest: sha256, original name, date, archived path. Never rewrite existing rows.
 4. Write \$PAGES/sources/$today <Title>.md: what it is, where it came from, what it establishes, what it does not cover, how strong the provenance is. Its frontmatter sources: lists the archived note as a wikilink, - "[[$today-<slug>]]", because the archive sits inside the same vault and Obsidian resolves that. One entry per archived file. A path in place of the link is not a link.
 5. Update every page the claims touch in entities/, concepts/, ideas/. Split by mechanism, not by the document's own headings. Wikilink the first mention of any page that exists or should exist.
-6. Add its line to \$PAGES/index.md and append an entry to \$PAGES/log.md.
+6. Give every page you wrote or touched a topics: list naming maps that already exist. Add each page to each named map, one line with the reason it is there. A new topic needs its map in the same pass: \$PAGES/maps/<Topic>.md with an orientation line, the pages by layer, and what the topic is still missing. The linter fails on a page with no topics, a topic with no map, and a page its own map does not list.
+7. Add its line to \$PAGES/index.md and append an entry to \$PAGES/log.md.
 
 Rules
   - Never edit or delete anything already in the raw archive.

@@ -140,7 +140,7 @@ is mechanical, leave what needs a judgment call, then re-run the lint.
 
 Paths. One Obsidian vault, three folders.
   vault        $ROOT
-  pages        $PAGES          (sources/, entities/, concepts/, ideas/, syntheses/, index.md, log.md, schema.md)
+  pages        $PAGES          (sources/, entities/, concepts/, ideas/, syntheses/, maps/, index.md, log.md, schema.md)
   raw archive  $RAW            (immutable: *.md, assets/, originals/, duplicates/, manifest.tsv)
   linter       $LINT
 
@@ -167,8 +167,20 @@ Fix directly, without asking
   - a stale page whose updated date predates a source it cites: bump updated to that
     source page's created date
   - an orphan: add one wikilink to it from the page that is actually related. Do not
-    link from index.md, log.md or schema.md, control files do not count as inbound.
-    If no existing page relates to it, leave it and say so.
+    link from index.md, log.md, schema.md or a map, control files and maps do not count
+    as inbound. If no existing page relates to it, leave it and say so.
+  - a page with no topics: list naming a map that exists: read the maps that already
+    list that page and use those names. If none lists it, pick the closest existing
+    topic and add the page to that map in the same edit. Never invent a topic and leave
+    it mapless.
+  - a topic with no map: create maps/<Topic>.md with frontmatter (title, type: map,
+    status: growing, dates, sources: [], topics: [<Topic>], tags: [map]), an orientation
+    line, the pages by layer with one line of reason each, and what the topic still
+    lacks. Take the reasons from index.md, never from your own reading.
+  - a page missing from its own map: add its line to that map, in the right layer block.
+  - an empty sources: on a concept, entity, idea or synthesis page: cite the source pages
+    the claims rest on. If a claim rests on nothing archived, mark it [?] in the body and
+    say so on the page. Never invent a source.
 
 Leave alone and report
   - duplicate page names. Do not rename and do not delete a file.

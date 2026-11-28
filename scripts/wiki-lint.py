@@ -49,10 +49,11 @@ CONTENT_DIRS = {
     "concepts": "concept",
     "ideas": "idea",
     "syntheses": "synthesis",
+    "maps": "map",
 }
 CONTROL_FILES = {"index.md", "log.md", "schema.md"}
 ILLUSTRATIVE = {"schema.md"}
-REQUIRED_KEYS = ("title", "type", "status", "created", "updated", "sources", "tags")
+REQUIRED_KEYS = ("title", "type", "status", "created", "updated", "sources", "tags", "topics")
 STATUS = ("seed", "growing", "stable")
 ASSET_EXT = (
     ".jpg", ".jpeg", ".png", ".gif", ".svg", ".webp", ".pdf",
@@ -73,6 +74,9 @@ SECTIONS = [
     ("MARKER", "markers"),
     ("INDEX_MISSING", "index: page not listed"),
     ("INDEX_DANGLING", "index: entry with no page"),
+    ("TOPIC_MISSING", "topics: page has none"),
+    ("TOPIC_NO_MAP", "topics: no such map"),
+    ("MAP_MISSING", "maps: page missing from its own map"),
     ("ORPHAN", "orphans"),
     ("SCHEMA", "schema"),
     ("DUPLICATE", "duplicate page names"),
@@ -82,6 +86,7 @@ SECTIONS = [
     ("SOURCE_UNLINKED", "sources: page carries no link to its document"),
     ("SOURCE_NOT_LINK", "sources: entry is not a [[wikilink]]"),
     ("SOURCE_DANGLING", "sources: link resolves to nothing"),
+    ("SOURCES_EMPTY", "sources: page asserts with none"),
 ]
 
 
@@ -128,6 +133,8 @@ def load(root: str):
         if parts[0].startswith(".") or "assets" in parts:
             continue
         name = os.path.splitext(os.path.basename(path))[0]
+        if name == os.path.basename(os.path.dirname(path)):
+            continue  # Obsidian folder card (`concepts/concepts.md`), not a page
         text = open(path, encoding="utf-8", errors="replace").read()
         fm, body = parse_frontmatter(text)
         pages[rel] = {
@@ -194,15 +201,23 @@ def check_index(pages, names, findings):
 
 
 def check_orphans(pages, findings):
+    """A page nobody links to from another page is unreachable in the graph.
+
+    index.md, log.md and schema.md are control files and every map is a hub by
+    construction, so links from those are not evidence that a page is woven into
+    the wiki. A page whose only inbound link is its own map is still an orphan.
+    """
     inbound = {rel: 0 for rel in pages}
     for rel, page in pages.items():
-        if page["base"] in CONTROL_FILES:
+        if page["base"] in CONTROL_FILES or page["layer"] == "maps":
             continue
         for target in set(wikilinks(page["text"])):
             for hit in [r for r, p in pages.items() if p["name"] == target]:
                 if hit != rel:
                     inbound[hit] += 1
     for rel in content_rels(pages):
+        if pages[rel]["layer"] == "maps":
+            continue  # a map is reached from index.md by design
         if inbound.get(rel, 0) == 0:
             findings.append(("ORPHAN", rel))
 
@@ -256,15 +271,15 @@ def check_stale(pages, findings):
                     )
 
 
-def sources_entries(page):
-    """The values of the frontmatter `sources:` key, inline list or block list."""
+def list_entries(page, key):
+    """The values of a frontmatter key, inline list or block list."""
     m = FM_RE.match(page["text"])
     if not m:
         return []
     out = []
     lines = m.group(1).splitlines()
     for i, line in enumerate(lines):
-        if not line.startswith("sources:"):
+        if not line.startswith(key + ":"):
             continue
         inline = clean(line.partition(":")[2])
         if inline.startswith("["):
@@ -284,6 +299,51 @@ def sources_entries(page):
             if item:
                 out.append(item)
     return out
+
+
+def sources_entries(page):
+    return list_entries(page, "sources")
+
+
+def check_topics(pages, findings):
+    """Every content page names a topic, every topic has a map, every map lists its pages.
+
+    Folders encode page type only, so the topic axis has to be enforceable in
+    metadata or it decays into a tag nobody reads. A topic with no map is a
+    dead end for a human browsing, and a page absent from its own map is
+    invisible from the one place that is supposed to hold the whole topic.
+    """
+    maps = {p["name"]: p for p in pages.values() if p["layer"] == "maps"}
+    for rel in content_rels(pages):
+        topics = list_entries(pages[rel], "topics")
+        if not topics:
+            findings.append(("TOPIC_MISSING", rel))
+            continue
+        for topic in topics:
+            if topic not in maps:
+                findings.append(("TOPIC_NO_MAP", f"{rel} -> {topic}"))
+    for topic, page in sorted(maps.items()):
+        listed = set(wikilinks(page["text"]))
+        for rel in content_rels(pages):
+            if pages[rel]["layer"] == "maps":
+                continue
+            if topic in list_entries(pages[rel], "topics") and pages[rel]["name"] not in listed:
+                findings.append(("MAP_MISSING", f"{topic} -> {rel}"))
+
+
+def check_claim_sources(pages, findings):
+    """A concept, entity, idea or synthesis with no source asserts without backing.
+
+    The archive holds the sources; a page that cites none is either a stub that
+    should say so or a page carrying claims nobody can check. Maps are exempt:
+    they compose other pages, they do not rest on documents.
+    """
+    for rel in content_rels(pages):
+        page = pages[rel]
+        if page["layer"] in ("sources", "maps"):
+            continue
+        if not sources_entries(page):
+            findings.append(("SOURCES_EMPTY", rel))
 
 
 def check_source_links(pages, names, raw_names, findings):
@@ -345,6 +405,8 @@ def check_raw(pages, root, raw_dir, findings):
         for name in filenames:
             if name.startswith(".") or name == "manifest.tsv":
                 continue
+            if os.path.splitext(name)[0] == os.path.basename(dirpath):
+                continue  # Obsidian folder card (`raw/raw.md`), not a source
             archived.add(os.path.relpath(os.path.join(dirpath, name), raw_dir))
     # A source page links its document as a wikilink, which is a citation too.
     for page in pages.values():
@@ -417,9 +479,11 @@ def main() -> int:
     findings = []
     check_links(pages, names, raw_names, findings)
     check_index(pages, names, findings)
+    check_topics(pages, findings)
     check_orphans(pages, findings)
     check_schema(pages, findings)
     check_stale(pages, findings)
+    check_claim_sources(pages, findings)
     if raw_dir:
         check_source_links(pages, names, raw_names, findings)
     check_raw(pages, root, raw_dir, findings)
