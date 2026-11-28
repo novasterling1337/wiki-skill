@@ -184,9 +184,11 @@ No em dashes, no semicolons, no hashtags, no closing line that explains why the 
 
 ```bash
 python3 "${HERMES_HOME:-$HOME/.hermes}/skills/note-taking/wiki/scripts/wiki-lint.py" \
-  --vault "$WIKI_PAGES" --raw "$WIKI_RAW" \
+  --vault "$WIKI_PAGES" --raw "$WIKI_RAW" --stamp \
   --new-page "sources/2026-11-28 Title.md" --new-page "concepts/Some Page.md"
 ```
+
+`--stamp` writes five derived keys into the frontmatter of every content page whose values changed: `evidence` (newest document under the page, followed through `sources:` to the `raw/` date), `stale`, `drift`, `gaps`, `cited`. Frontmatter only, never the body, and never `updated`, because a stamp that moved `updated` would make every page look freshly reviewed and the staleness check meaningless. The write is a diff, so a run that changes nothing writes nothing. Maps are skipped. The weekly job stamps unconditionally, before its exit check, so a clean week still refreshes the dashboard columns without starting a session.
 
 Checks broken wikilinks, `[[?]]` markers, orphans, index drift, frontmatter and type mismatches, duplicate page names, pages older than the evidence under them (followed through the source pages they cite to the raw document), `raw/<file>` paths that are not on disk, source pages with no link to their document, `sources:` entries that are not wikilinks or resolve to nothing, pages with no `topics:`, topics with no map, pages missing from their own map, concept, entity, idea and synthesis pages with an empty `sources:`, archived sources whose content no longer matches the manifest hash, `[?]` counts per page, and style counts on the pages you name. Exits 1 on anything except the style survey, the uncited-archive survey, the manifest-drift survey and the gap survey.
 
@@ -196,6 +198,7 @@ Two findings are expected and neither is a failure. An image embed inside an arc
 
 ## Pitfalls
 
+- Do not hand-edit the derived keys (`evidence`, `stale`, `drift`, `gaps`, `cited`). They are written by the linter, and a hand-written value is a claim nothing re-checks. If a page's health is wrong, fix the page.
 - Do not name the schema file `AGENTS.md` or `CLAUDE.md`. Both are protected: `write_file` blocks on an approval prompt, and a protected write batched inside `execute_code` dies at the 300s timeout and loses the rest of the cell.
 - Do not write pages into `raw/` or `ingest/`. The split only holds if `wiki/` is the sole output of a run, and a page filed among the sources will be re-read as a source by the next pass.
 - Do not delete a drop-zone file before its archived copy is verified. For a few seconds there are two copies with the same hash, and that overlap is the only safe window to delete in.

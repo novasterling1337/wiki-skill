@@ -382,6 +382,66 @@ def main():
         if len(stale) != 1 or "Old Reach" not in stale[0]:
             failures.append(f"chain vault stale findings {stale}, expected one on concepts/Old Reach.md")
 
+        # Stamping writes five derived keys and nothing else: not the prose, not
+        # `updated`, and not a byte of a page whose values are already current.
+        st = os.path.join(tmp, "stamp")
+        body = "# Document\n\nThe body as filed.\n"
+        build(st, {
+            "index.md": "# Index\n\n- [[2026-11-20 Doc]] - the filing.\n- [[2026-11-20 Gone Doc]] - the drifted filing.\n- [[Fresh]] - current.\n- [[Old]] - behind.\n",
+            "maps/Core.md": "---\ntitle: Core\ntype: map\nstatus: growing\ncreated: 2026-11-20\nupdated: 2026-11-20\nsources: []\ntags: [map]\ntopics: [Core]\n---\n\n# Core\n\n- [[2026-11-20 Doc]]\n- [[2026-11-20 Gone Doc]]\n- [[Fresh]]\n- [[Old]]\n",
+            "sources/2026-11-20 Doc.md": "---\ntitle: 2026-11-20 Doc\ntype: source\nstatus: stable\ncreated: 2026-11-20\nupdated: 2026-11-20\nsources: [\"[[2026-11-20-plain]]\"]\ntags: [source]\ntopics: [Core]\n---\n\n# 2026-11-20 Doc\n\nFiled verbatim in `raw/2026-11-20-plain.md`.\n",
+            "sources/2026-11-20 Gone Doc.md": "---\ntitle: 2026-11-20 Gone Doc\ntype: source\nstatus: stable\ncreated: 2026-11-20\nupdated: 2026-11-20\nsources: [\"[[2026-11-20-gone]]\"]\ntags: [source]\ntopics: [Core]\n---\n\n# 2026-11-20 Gone Doc\n\nFiled verbatim in `raw/2026-11-20-gone.md`.\n",
+            "concepts/Fresh.md": "---\ntitle: Fresh\ntype: concept\nstatus: growing\ncreated: 2026-11-20\nupdated: 2026-11-20\nsources: [\"[[2026-11-20 Doc]]\"]\ntags: [concept]\ntopics: [Core]\n---\n\n# Fresh\n\nRead the same day.\n",
+            "concepts/Old.md": "---\ntitle: Old\ntype: concept\nstatus: growing\ncreated: 2026-11-10\nupdated: 2026-11-10\nsources: [\"[[2026-11-20 Doc]]\"]\ntags: [concept]\ntopics: [Core]\n---\n\n# Old\n\nRead before the document. A first premise [?] and a second one [?].\n",
+        })
+        st_archive = os.path.join(tmp, "stamp-archive")
+        os.makedirs(st_archive)
+        with open(os.path.join(st_archive, "2026-11-20-plain.md"), "w", encoding="utf-8") as fh:
+            fh.write(body)
+        with open(os.path.join(st_archive, "2026-11-20-gone.md"), "w", encoding="utf-8") as fh:
+            fh.write("# Gone\n\nEdited after it was filed.\n")
+        with open(os.path.join(st_archive, "manifest.tsv"), "w", encoding="utf-8") as fh:
+            fh.write("\t".join([hashlib.sha256(body.encode()).hexdigest(),
+                                "plain.md", "2026-11-20", "2026-11-20-plain.md"]) + "\n")
+            fh.write("\t".join([hashlib.sha256(b"# Gone\n\nAs it was filed.\n").hexdigest(),
+                                "gone.md", "2026-11-20", "2026-11-20-gone.md"]) + "\n")
+
+        def stamped(rel):
+            with open(os.path.join(st, rel), encoding="utf-8") as fh:
+                fm = fh.read().split("\n---", 1)[0]
+            out = {}
+            for line in fm.splitlines():
+                if ":" in line:
+                    k, _, v = line.partition(":")
+                    out[k.strip()] = v.strip()
+            return out
+
+        code, out = run(st, ["--stamp", "--raw", st_archive])
+        if out.get("stamped") is None:
+            failures.append("stamp: no stamped list in the JSON report")
+        fresh = stamped("concepts/Fresh.md")
+        old = stamped("concepts/Old.md")
+        want = {"evidence": "2026-11-20", "stale": "false", "drift": "false",
+                "gaps": "0", "cited": "1"}
+        for key, val in want.items():
+            if fresh.get(key) != val:
+                failures.append(f"stamp: concepts/Fresh.md {key}={fresh.get(key)!r}, expected {val!r}")
+        if old.get("stale") != "true":
+            failures.append(f"stamp: concepts/Old.md stale={old.get('stale')!r}, expected 'true'")
+        if old.get("gaps") != "2":
+            failures.append(f"stamp: concepts/Old.md gaps={old.get('gaps')!r}, expected '2'")
+        if old.get("updated") != "2026-11-10":
+            failures.append(f"stamp: concepts/Old.md updated={old.get('updated')!r}, the stamp moved it")
+        if old.get("evidence") != "2026-11-20":
+            failures.append(f"stamp: concepts/Old.md evidence={old.get('evidence')!r}, expected the document date")
+        if stamped("sources/2026-11-20 Gone Doc.md").get("drift") != "true":
+            failures.append("stamp: the page over a drifted archive did not get drift: true")
+        if stamped("maps/Core.md").get("gaps"):
+            failures.append("stamp: a map page was stamped, maps are skipped")
+        code, out = run(st, ["--stamp", "--raw", st_archive])
+        if out.get("stamped"):
+            failures.append(f"stamp is not idempotent: second run rewrote {out['stamped']}")
+
     if failures:
         for line in failures:
             print(f"FAIL {line}")
@@ -392,6 +452,7 @@ def main():
     print("PASS gap survey: a plain [?] counted, a [[?]] link not")
     print("PASS drift vault: a provenance paragraph forgiven, an edited document reported, exit 0")
     print("PASS chain vault: staleness followed through the source page to the document behind it")
+    print("PASS stamp: five keys written, updated untouched, maps skipped, idempotent on the second run")
     return 0
 
 

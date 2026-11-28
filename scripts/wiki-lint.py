@@ -274,8 +274,8 @@ def raw_note_date(name: str):
         return None
 
 
-def evidence_dates(pages, raw_names):
-    """{rel: date} the newest thing a page rests on, followed to the raw documents.
+def evidence_chain(pages, raw_names):
+    """{rel: (newest evidence date, raw documents the page rests on)}.
 
     A concept page cites source pages, never raw files, and a one-hop check
     compares it to the ingest date of its own source page. Those two dates are
@@ -283,6 +283,9 @@ def evidence_dates(pages, raw_names):
     the newest document at the end of the chain, plus the last correction to
     any page in it: a source page rewritten after the concept page was written
     is exactly the case the page has to be re-read for.
+
+    The raw set travels with the date so a page can be told which documents are
+    under it, which is what makes per-page archive drift possible.
 
     Resolved with a memo and a per-path seen set, so a citation cycle stops
     instead of recursing.
@@ -292,30 +295,38 @@ def evidence_dates(pages, raw_names):
         by_name.setdefault(page["name"], []).append(rel)
     memo = {}
 
-    def newest(rel, seen):
+    def walk(rel, seen):
         if rel in memo:
             return memo[rel]
         page = pages.get(rel)
         if page is None or rel in seen:
-            return None
+            return (None, frozenset())
         seen = seen | {rel}
         best = None
+        raws = set()
         for target in wikilinks(page["fm"].get("sources", "")):
             if target in raw_names:
                 found = raw_note_date(target)
+                raws.add(target)
             else:
                 found = None
                 for hit in by_name.get(target, []):
-                    for cand in (iso(pages[hit]["fm"].get("updated", "")),
-                                 newest(hit, seen)):
+                    sub_date, sub_raws = walk(hit, seen)
+                    raws |= sub_raws
+                    for cand in (iso(pages[hit]["fm"].get("updated", "")), sub_date):
                         if cand and (not found or cand > found):
                             found = cand
             if found and (not best or found > best):
                 best = found
-        memo[rel] = best
-        return best
+        memo[rel] = (best, frozenset(raws))
+        return memo[rel]
 
-    return {rel: newest(rel, set()) for rel in pages}
+    return {rel: walk(rel, set()) for rel in pages}
+
+
+def evidence_dates(pages, raw_names):
+    """{rel: date} the newest thing a page rests on, followed to the raw documents."""
+    return {rel: val[0] for rel, val in evidence_chain(pages, raw_names).items()}
 
 
 def check_evidence(pages, raw_names, findings):
@@ -502,8 +513,8 @@ def strip_provenance(blob: bytes) -> bytes:
     return blob
 
 
-def check_raw_drift(raw_dir, findings):
-    """Re-hash every archived source against the manifest written at archive time.
+def manifest_drift(raw_dir):
+    """[(archived name, detail)] archived sources whose bytes no longer match the manifest.
 
     The manifest was a receipt that nothing has ever read back. A file edited by
     accident, truncated by a sync fault, or replaced by a re-export still has
@@ -516,9 +527,10 @@ def check_raw_drift(raw_dir, findings):
     reconciled by stripping that paragraph first: one archive in this vault did
     exactly that, and the header was provably its only difference.
     """
+    out = []
     manifest = os.path.join(raw_dir, "manifest.tsv")
     if not os.path.isfile(manifest):
-        return
+        return out
     with open(manifest, encoding="utf-8", errors="replace") as fh:
         for line in fh:
             cols = line.rstrip("\n").split("\t")
@@ -529,7 +541,7 @@ def check_raw_drift(raw_dir, findings):
                 continue
             path = os.path.join(raw_dir, archived)
             if not os.path.isfile(path):
-                findings.append(("RAW_DRIFT", f"raw/{archived} is in the manifest but not on disk"))
+                out.append((archived, f"raw/{archived} is in the manifest but not on disk"))
                 continue
             with open(path, "rb") as f:
                 blob = f.read()
@@ -539,9 +551,16 @@ def check_raw_drift(raw_dir, findings):
             body = strip_provenance(blob)
             if body is not blob and hashlib.sha256(body).hexdigest() == want:
                 continue  # a provenance paragraph, not a changed document
-            findings.append(
-                ("RAW_DRIFT", f"raw/{archived} hashes {got[:12]}, manifest says {want[:12]}")
+            out.append(
+                (archived, f"raw/{archived} hashes {got[:12]}, manifest says {want[:12]}")
             )
+    return out
+
+
+def check_raw_drift(raw_dir, findings):
+    """Report manifest drift; the pair list itself feeds the per-page drift key."""
+    for _, detail in manifest_drift(raw_dir):
+        findings.append(("RAW_DRIFT", detail))
 
 
 def gap_counts(pages):
@@ -556,6 +575,74 @@ def gap_counts(pages):
         if n:
             out[rel] = n
     return out
+
+
+STAMP_KEYS = ("evidence", "stale", "drift", "gaps", "cited")
+
+
+def stamp_text(text, values):
+    """The page with its derived keys set to `values`, or None when nothing changes.
+
+    Frontmatter only: every other byte of the page is left exactly as it was,
+    so a stamp can never be mistaken for an edit to the prose.
+    """
+    m = FM_RE.match(text)
+    if not m:
+        return None
+    lines = []
+    seen = set()
+    for line in m.group(1).splitlines():
+        key = ""
+        if ":" in line and not line.startswith((" ", "\t", "-")):
+            key = line.partition(":")[0].strip()
+        if key in values:
+            lines.append(f"{key}: {values[key]}")
+            seen.add(key)
+        else:
+            lines.append(line)
+    missing = [k for k in STAMP_KEYS if k not in seen]
+    if missing:
+        while lines and not lines[-1].strip():
+            lines.pop()
+        for key in missing:
+            lines.append(f"{key}: {values[key]}")
+    new = text[:m.start(1)] + "\n".join(lines) + text[m.end(1):]
+    return None if new == text else new
+
+
+def apply_stamp(pages, raw_names, drifted, gaps):
+    """Write the derived health keys into every page whose values changed.
+
+    Frontmatter only, and never `updated`. The date records the last read by a
+    person or an agent, and a stamp that moved it would make every page look
+    freshly reviewed, which is exactly the thing the staleness check measures.
+
+    Maps are skipped: their evidence is the pages of their topic, not their own
+    citations, so a map's numbers would only restate its members'.
+    """
+    chain = evidence_chain(pages, raw_names)
+    gaps = gaps or {}
+    changed = []
+    for rel in content_rels(pages):
+        page = pages[rel]
+        if page["layer"] == "maps":
+            continue
+        newest, raws = chain.get(rel, (None, frozenset()))
+        updated = iso(page["fm"].get("updated", ""))
+        values = {
+            "evidence": newest.isoformat() if newest else "",
+            "stale": "true" if (newest and updated and newest > updated) else "false",
+            "drift": "true" if (raws & drifted) else "false",
+            "gaps": str(gaps.get(rel, 0)),
+            "cited": str(len(sources_entries(page))),
+        }
+        new = stamp_text(page["text"], values)
+        if new is None:
+            continue
+        with open(page["path"], "w", encoding="utf-8") as fh:
+            fh.write(new)
+        changed.append(rel)
+    return changed
 
 
 def style_counts(text):
@@ -595,6 +682,9 @@ def main() -> int:
     ap.add_argument("--raw", default=default_raw,
                     help="raw archive directory, sibling of the pages root")
     ap.add_argument("--new-page", action="append", default=[], metavar="REL_PATH")
+    ap.add_argument("--stamp", action="store_true",
+                    help="write the derived health keys (evidence, stale, drift, gaps, cited) "
+                         "into page frontmatter, without touching updated")
     ap.add_argument("--json", action="store_true")
     args = ap.parse_args()
 
@@ -625,10 +715,18 @@ def main() -> int:
     if raw_dir:
         check_source_links(pages, names, raw_names, findings)
     check_raw(pages, root, raw_dir, findings)
-    if raw_dir:
-        check_raw_drift(raw_dir, findings)
+    drift = manifest_drift(raw_dir) if raw_dir and os.path.isdir(raw_dir) else []
+    for _, detail in drift:
+        findings.append(("RAW_DRIFT", detail))
     survey = check_style(pages, root, args.new_page, findings)
     gaps = gap_counts(pages)
+
+    stamped = []
+    if args.stamp:
+        stamped = apply_stamp(pages, raw_names,
+                              {os.path.splitext(os.path.basename(n))[0] for n, _ in drift},
+                              gaps)
+    stampable = [r for r in content_rels(pages) if pages[r]["layer"] != "maps"]
 
     counts = {d: sum(1 for p in pages.values() if p["layer"] == d) for d in CONTENT_DIRS}
     optional = ("STYLE", "RAW_UNCITED", "RAW_DRIFT")
@@ -642,12 +740,18 @@ def main() -> int:
             "findings": [{"code": c, "detail": d} for c, d in findings],
             "style_survey": survey,
             "gap_survey": gaps,
+            "stamped": stamped,
         }, indent=2))
         return 1 if any(c not in optional for c, _ in findings) else 0
 
     print(f"vault: {root}")
     print(f"pages: {len(pages)}  ({'  '.join(f'{k} {v}' for k, v in counts.items())})")
-    print(f"archive: {raw_dir or 'not checked, pass --raw'}\n")
+    print(f"archive: {raw_dir or 'not checked, pass --raw'}")
+    if args.stamp:
+        print(f"stamp: {len(stamped)} of {len(stampable)} page(s) rewritten"
+              + (f", {len(stampable) - len(stamped)} already current" if stamped else
+                 ", all already current"))
+    print()
     for code, label in SECTIONS:
         hits = [d for c, d in findings if c == code]
         print(f"-- {label} --")

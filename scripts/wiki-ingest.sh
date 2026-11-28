@@ -227,8 +227,10 @@ Rules
   - If it is already covered by an existing source page, say so and archive it anyway.
 
 Finish by running the lint on the pages you wrote:
-  python3 $HOME/.hermes/skills/note-taking/wiki/scripts/wiki-lint.py --vault "$PAGES" --raw "$RAW" --new-page "<each page you wrote>"
-Fix what it reports. Then print one line per document: name, where it was archived, which pages were written. Nothing longer than that.
+  python3 $HOME/.hermes/skills/note-taking/wiki/scripts/wiki-lint.py --vault "$PAGES" --raw "$RAW" --stamp --new-page "<each page you wrote>"
+Fix what it reports. --stamp writes the five derived keys (evidence, stale, drift,
+gaps, cited) into frontmatter so a new page carries its health from the start; it
+never touches updated. Never hand-write those five keys. Then print one line per document: name, where it was archived, which pages were written. Nothing longer than that.
 EOF
 
 # ---------------------------------------------------------------- run

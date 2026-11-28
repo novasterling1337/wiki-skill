@@ -99,6 +99,17 @@ except Exception:
 "$PY" "$LINT" --vault "$PAGES" --raw "$RAW" --json >"$J_BEFORE" 2>>"$LOG"
 rc=$?
 
+# The stamp pass runs before the exit check, because it is deterministic and
+# needs no session: the dashboard's health columns are a property of the files,
+# and a week where nothing else needed fixing is exactly when they go stale.
+# Frontmatter only. It never touches `updated`, so a stamped page still reads
+# as old as its last real read.
+if [ "$rc" != 2 ] && [ "$DRY_RUN" != 1 ]; then
+    stamp="$("$PY" "$LINT" --vault "$PAGES" --raw "$RAW" --stamp 2>>"$LOG" \
+        | grep '^stamp: ' || true)"
+    [ -n "$stamp" ] && log "$stamp"
+fi
+
 if [ "$rc" -eq 2 ]; then
     log "linter could not run, rc=2"
     echo "wiki lint could not run: vault $PAGES or archive $RAW is missing."
