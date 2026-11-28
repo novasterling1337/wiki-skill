@@ -142,6 +142,8 @@ Two numbers in a clean run are worth reading rather than skipping. The stale che
 
 Read `index.md` and answer. Structure questions do not write.
 
+A question answered from pages does write one log line: the question, the pages read, the pages cited, the number of raw documents opened. It costs nothing and it is the only record of which pages an answer actually used, so a page that exists but never gets read becomes visible instead of inferred. Three or more raw documents in one answer is a synthesis the vault should keep, not a question it finished.
+
 ### Structural review: "is this the right folder", "should the structure be different"
 
 Analyze only. A structure question is answered, not acted on, and no page moves until the user picks an option. The question is placement and the lint cannot answer it.
@@ -171,6 +173,8 @@ A folder of drafts is its own job: inventory first, one `raw/` file per draft, o
 - Wikilink the first mention of any page that exists or should exist. A red link is a to-do, not a mistake.
 - Two pages disagreeing is information. Flag it on both with a `> [!warning] Contradiction` callout carrying the date it was left unresolved. Do not overwrite.
 - Never invent a number, date, fee, or legal requirement. When a fact decides something and no source backs it, say that in the page and in the reply.
+- A precise number stays in the document that carries it, named by its `raw/<file>` locator, not copied into the page. The copy is the version nobody re-checks.
+- Quote before you claim. Every finding names a file and quotes the sentence it rests on verbatim. A quote that is not in the file is a finding you do not make, and this rule is what keeps a plausible-sounding report from being a fabricated one.
 
 ## Style
 
