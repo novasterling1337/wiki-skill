@@ -19,6 +19,14 @@ Checks
              archived files that no page cites, and archived files whose
              content no longer matches the sha256 in manifest.tsv (the last
              two reported, not fatal: neither is an agent's to repair)
+  status     `status` disagrees with the source count under the page, in the
+             layers where status means how many documents stand behind a claim
+  lineage    a `supersedes:`/`superseded_by:` entry that is not a resolvable
+             wikilink, or a supersession recorded on one page of the pair
+  disagree   a page carrying a Contradiction callout or `contradicts:` that its
+             topic map does not list under `## Open contradictions`
+  fanout     one source page carrying three or more concept pages: a survey of
+             concept inflation, never fatal
   sources    a source page with no link to its document, a `sources:` entry that
              is a backticked path rather than a wikilink, or a wikilink that
              resolves to neither a page nor an archived note
@@ -96,6 +104,11 @@ SECTIONS = [
     ("SOURCE_NOT_LINK", "sources: entry is not a [[wikilink]]"),
     ("SOURCE_DANGLING", "sources: link resolves to nothing"),
     ("SOURCES_EMPTY", "sources: page asserts with none"),
+    ("STATUS_PROMOTION", "status: does not match the evidence under the page"),
+    ("SUPERSEDES_INVALID", "supersession: entry that resolves to nothing"),
+    ("SUPERSEDES_ONESIDED", "supersession: recorded on one page only"),
+    ("CONTRADICTION_UNLISTED", "contradictions: not listed on the topic map"),
+    ("WARNING_LABEL", "callouts: label outside Contradiction or Evidence"),
 ]
 
 
@@ -218,7 +231,7 @@ def check_orphans(pages, findings):
     """
     inbound = {rel: 0 for rel in pages}
     for rel, page in pages.items():
-        if page["base"] in CONTROL_FILES or page["layer"] == "maps":
+        if page["base"] in CONTROL_FILES or page["layer"] in ("maps", "log"):
             continue
         for target in set(wikilinks(page["text"])):
             for hit in [r for r, p in pages.items() if p["name"] == target]:
@@ -417,6 +430,144 @@ def check_claim_sources(pages, findings):
             findings.append(("SOURCES_EMPTY", rel))
 
 
+
+STATUS_LAYERS = ("concepts", "entities", "syntheses")   # where "how many documents" is the meaning of status
+CONTRADICTION_RE = re.compile(r"\[!warning\]\s*Contradiction", re.I)
+CALLOUT_RE = re.compile(r"^>\s*\[!warning\]\s*(.+?)\s*$", re.M)
+CALLOUT_LABELS = ("contradiction", "evidence")
+CONTRA_SECTION_RE = re.compile(r"^##\s+open contradictions\b", re.I | re.M)
+
+
+def check_status_promotion(pages, gaps, findings):
+    """`status` is evidence, not mood, so the arithmetic has to hold.
+
+    Only the layers where a status means "how many documents stand behind this"
+    are checked: a source page summarizes one document by definition and an idea
+    matures by developing rather than by citing, so neither can be graded on
+    source count. Demotion is as much a finding as promotion: a page whose
+    evidence shrank is a page whose status is now a claim nobody checked.
+    """
+    for rel in content_rels(pages):
+        if pages[rel]["layer"] not in STATUS_LAYERS:
+            continue
+        status = pages[rel]["fm"].get("status", "")
+        if status not in STATUS:
+            continue
+        n = len(sources_entries(pages[rel]))
+        if not n:
+            continue  # SOURCES_EMPTY already reports it
+        want = "seed" if n == 1 else ("growing" if n == 2 else "stable")
+        if status == want:
+            continue
+        if status == "stable" and want == "stable" and gaps.get(rel):
+            findings.append(("STATUS_PROMOTION",
+                             f"{rel} is stable with {gaps[rel]} [?] left, should be growing"))
+            continue
+        findings.append(("STATUS_PROMOTION",
+                         f"{rel} claims {status} on {n} source(s), should be {want}"))
+
+
+def check_supersession(pages, names, findings):
+    """A supersession is two edges or it is a dangling claim.
+
+    The replaced page stays in the vault, so the only thing that makes the pair
+    readable later is that each one points at the other. One-sided lineage reads
+    as though nothing was replaced.
+    """
+    keyed = {"supersedes": "superseded_by", "superseded_by": "supersedes"}
+    for rel, page in sorted(pages.items()):
+        for key, back in keyed.items():
+            for entry in list_entries(page, key):
+                m = LINK_RE.fullmatch(entry.strip())
+                if not m:
+                    findings.append(("SUPERSEDES_INVALID", f"{rel} {key}: '{entry}' is not a [[wikilink]]"))
+                    continue
+                target = m.group(1).strip()
+                if target == page["name"]:
+                    findings.append(("SUPERSEDES_INVALID", f"{rel} {key} points at itself"))
+                    continue
+                if target not in names:
+                    findings.append(("SUPERSEDES_INVALID", f"{rel} {key} -> [[{target}]] resolves to nothing"))
+                    continue
+                other = pages[names[target][0]]
+                back_links = set()
+                for e in list_entries(other, back):
+                    em = LINK_RE.fullmatch(e.strip())
+                    if em:
+                        back_links.add(em.group(1).strip())
+                if page["name"] not in back_links:
+                    findings.append(("SUPERSEDES_ONESIDED",
+                                     f"{rel} says {key} [[{target}]] but that page has no {back}: [[{page['name']}]]"))
+
+
+def check_callouts(pages, findings):
+    """Two warning labels only: `Contradiction` and `Evidence`.
+
+    A free-form label ("Unresolved", "Tension with X") reads as one thing and is
+    reported as another, so nothing can find it later. Restricting the vocabulary
+    is what makes a disagreement greppable.
+    """
+    for rel in content_rels(pages):
+        if pages[rel]["layer"] == "maps":
+            continue
+        for m in CALLOUT_RE.finditer(pages[rel]["body"]):
+            if m.group(1).strip().lower() not in CALLOUT_LABELS:
+                findings.append(("WARNING_LABEL",
+                                 f"{rel} -> '[!warning] {m.group(1).strip()}' is not Contradiction or Evidence"))
+
+
+def is_contested(page):
+    return bool(list_entries(page, "contradicts")) or bool(CONTRADICTION_RE.search(page["body"]))
+
+
+def check_disagreements(pages, findings):
+    """A contradiction only one page knows about is a contradiction nobody found.
+
+    Flagging both pages is already the rule. This checks the second half: the
+    topic map carries the pair under `## Open contradictions`, so a human
+    browsing the topic meets the disagreement without opening both pages.
+    """
+    maps = {p["name"]: p for p in pages.values() if p["layer"] == "maps"}
+    for rel in content_rels(pages):
+        page = pages[rel]
+        if page["layer"] == "maps" or not is_contested(page):
+            continue
+        for topic in list_entries(page, "topics"):
+            map_page = maps.get(topic)
+            if not map_page:
+                continue  # TOPIC_NO_MAP already reports it
+            section = CONTRA_SECTION_RE.search(map_page["body"])
+            if not section:
+                findings.append(("CONTRADICTION_UNLISTED",
+                                 f"{rel} is contested but maps/{topic}.md has no '## Open contradictions' section"))
+                continue
+            rest = map_page["body"][section.end():]
+            nxt = re.search(r"^## ", rest, re.M)
+            block = rest[: nxt.start()] if nxt else rest
+            if page["name"] not in wikilinks(block):
+                findings.append(("CONTRADICTION_UNLISTED",
+                                 f"{rel} is contested but '## Open contradictions' in maps/{topic}.md omits it"))
+
+
+def source_fanout(pages):
+    """{source page name: number of concept pages resting on it}.
+
+    One document producing three concept pages is the drift that makes a wiki
+    read as many things when it holds one. It is a survey, not a finding: a
+    genuinely broad source splits into three and a digest does not.
+    """
+    counts = {}
+    for rel in content_rels(pages):
+        page = pages[rel]
+        if page["layer"] != "concepts":
+            continue
+        for entry in sources_entries(page):
+            m = LINK_RE.fullmatch(entry.strip())
+            if m:
+                name = m.group(1).strip()
+                counts[name] = counts.get(name, 0) + 1
+    return {k: v for k, v in counts.items() if v >= 3}
+
 def check_source_links(pages, names, raw_names, findings):
     """Every source page has to link the document it summarizes.
 
@@ -480,11 +631,23 @@ def check_raw(pages, root, raw_dir, findings):
                 continue  # Obsidian folder card (`raw/raw.md`), not a source
             archived.add(os.path.relpath(os.path.join(dirpath, name), raw_dir))
     # A source page links its document as a wikilink, which is a citation too.
+    # The link names a document, not a path, and a document can be a pdf or an
+    # epub sitting in originals/. So the link resolves against the archived file's
+    # stem as well as its name, and one citation covers both the transcribed .md
+    # and the untouched original filed under the same stem.
+    by_stem = {}
+    for rel in archived:
+        by_stem.setdefault(os.path.splitext(os.path.basename(rel))[0], []).append(rel)
     for page in pages.values():
         for entry in sources_entries(page):
             m = LINK_RE.fullmatch(entry.strip())
-            if m and f"{m.group(1).strip()}.md" in archived:
-                cited.add(f"{m.group(1).strip()}.md")
+            if not m:
+                continue
+            target = m.group(1).strip()
+            if f"{target}.md" in archived:
+                cited.add(f"{target}.md")
+            for rel in by_stem.get(os.path.splitext(os.path.basename(target))[0], ()):
+                cited.add(rel)
     for rel in sorted(archived - cited):
         if any(rel.startswith(d + os.sep) for d in cited_dirs):
             continue
@@ -699,8 +862,17 @@ def main() -> int:
         for dirpath, dirnames, filenames in os.walk(raw_dir):
             dirnames[:] = [d for d in dirnames if not d.startswith(".")]
             for name in filenames:
-                if name.endswith(".md") and not name.startswith("."):
-                    raw_names.add(os.path.splitext(name)[0])
+                if name.startswith("."):
+                    continue
+                stem = os.path.splitext(name)[0]
+                if name.endswith(".md"):
+                    raw_names.add(stem)
+                else:
+                    # A binary is a source in its own right: a page cites the pdf,
+                    # the epub, the textClipping by name, so the name and the whole
+                    # filename both count as resolving.
+                    raw_names.add(stem)
+                    raw_names.add(name)
 
     pages = load(root)
     names = name_index(pages)
@@ -712,14 +884,19 @@ def main() -> int:
     check_schema(pages, findings)
     check_evidence(pages, raw_names, findings)
     check_claim_sources(pages, findings)
+    gaps = gap_counts(pages)
+    check_status_promotion(pages, gaps, findings)
     if raw_dir:
         check_source_links(pages, names, raw_names, findings)
+    check_supersession(pages, names, findings)
+    check_disagreements(pages, findings)
+    check_callouts(pages, findings)
+    fanout = source_fanout(pages)
     check_raw(pages, root, raw_dir, findings)
     drift = manifest_drift(raw_dir) if raw_dir and os.path.isdir(raw_dir) else []
     for _, detail in drift:
         findings.append(("RAW_DRIFT", detail))
     survey = check_style(pages, root, args.new_page, findings)
-    gaps = gap_counts(pages)
 
     stamped = []
     if args.stamp:
@@ -740,6 +917,7 @@ def main() -> int:
             "findings": [{"code": c, "detail": d} for c, d in findings],
             "style_survey": survey,
             "gap_survey": gaps,
+            "fanout_survey": fanout,
             "stamped": stamped,
         }, indent=2))
         return 1 if any(c not in optional for c, _ in findings) else 0
@@ -768,6 +946,10 @@ def main() -> int:
             print(f"{rel} -> {bad}")
         if len(survey) > 12:
             print(f"... and {len(survey) - 12} more")
+    if fanout:
+        print(f"\n-- fanout survey (one source, 3+ concept pages) --")
+        for name, n in sorted(fanout.items(), key=lambda kv: (-kv[1], kv[0])):
+            print(f"{n:3d}  {name}")
     if gaps:
         ranked = sorted(gaps.items(), key=lambda kv: (-kv[1], kv[0]))
         print(f"\n-- gap survey ([?] markers, {sum(gaps.values())} across {len(gaps)} page(s)) --")

@@ -34,6 +34,7 @@ ROOT="${WIKI_ROOT:-$OBS/Wiki}"                                  # the Obsidian v
 PAGES="${WIKI_PAGES:-$ROOT/wiki}"                               # the agent's pages
 RAW="${WIKI_RAW:-$ROOT/raw}"                                    # immutable archive
 LINT="${WIKI_LINT:-${HERMES_HOME:-$HOME/.hermes}/skills/note-taking/wiki/scripts/wiki-lint.py}"
+ROTATE="${WIKI_ROTATE:-${HERMES_HOME:-$HOME/.hermes}/skills/note-taking/wiki/scripts/wiki-log-rotate.py}"
 
 STATE="${HERMES_STATE:-$HOME/.hermes/state}"
 LOG="$STATE/wiki-lint.log"
@@ -85,6 +86,20 @@ PROMPT_FILE=""
 J_BEFORE="$(mktemp "${TMPDIR:-/tmp}/wiki-lint-before.XXXXXX")"
 J_AFTER="$(mktemp "${TMPDIR:-/tmp}/wiki-lint-after.XXXXXX")"
 trap 'rm -rf "$LOCK"; [ -n "$PROMPT_FILE" ] && rm -f "$PROMPT_FILE"; rm -f "$J_BEFORE" "$J_AFTER"' EXIT
+
+# ---------------------------------------------------------------- log rotation
+# Deterministic, needs no session, and runs before the lint so a repair pass
+# reads a bounded log instead of a year of entries. Once log.md passes 20,000
+# characters the oldest entries move into wiki/log/YYYY-MM.md and the last ten
+# stay. A quiet week rotates nothing and prints nothing.
+if [ -f "$ROTATE" ]; then
+    if [ "$DRY_RUN" = 1 ]; then
+        rot="$("$PY" "$ROTATE" --pages "$PAGES" --dry-run 2>>"$LOG" || true)"
+    else
+        rot="$("$PY" "$ROTATE" --pages "$PAGES" 2>>"$LOG" || true)"
+    fi
+    [ -n "$rot" ] && log "rotate: $rot"
+fi
 
 # ---------------------------------------------------------------- lint
 count_findings() {  # count_findings JSON
@@ -192,6 +207,17 @@ Fix directly, without asking
   - an empty sources: on a concept, entity, idea or synthesis page: cite the source pages
     the claims rest on. If a claim rests on nothing archived, mark it [?] in the body and
     say so on the page. Never invent a source.
+  - a status the evidence contradicts: recount its sources: entries and its [?] markers and
+    apply the arithmetic in schema.md. One source is seed, two is growing, three or more
+    with no [?] is stable. Apply the demotion too.
+  - a supersedes: or superseded_by: that resolves to nothing: if the counterpart page exists
+    under another name, correct the link. If it does not exist, remove the entry rather than
+    invent a page.
+  - a supersession recorded on one side only: add the reciprocal entry to the other page.
+  - a contested page missing from '## Open contradictions' in its map: add the line, naming
+    the other page and what each side holds. Do not pick a side.
+  - a warning callout labelled anything other than Contradiction or Evidence: relabel it.
+    Never change what the callout says.
 
 Leave alone and report
   - duplicate page names. Do not rename and do not delete a file.

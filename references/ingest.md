@@ -6,20 +6,28 @@ The vault's `schema.md` is the contract. Read it, plus `index.md`, plus one page
 
 1. **Read** `schema.md`, `index.md`, `log.md`, and one existing page from each layer you are about to touch. Matching the house format beats inventing a better one, and the previous filing defines the local conventions.
 2. **Get the source text.** Fetch the original. If the publisher blocks fetching, use an archive API rather than working from the digest (see below). If the pasted text is itself the source (your own note, a heuristic you wrote down), the paste is the artifact and step 3 files it as-is.
-3. **Write `raw/`.** Text sources go in its root, binaries in `originals/`, images embedded in a text in `assets/`. Nothing but sources ever goes in there. Title as the source's own, one provenance line (publisher, author, publication date, retrieval route), then the verbatim body. No edits, no fixes, no trimming. This file is immutable once written.
+3. **Do not write `raw/`.** When the run came from the drop zone, the script has already put the document in `raw/` with its provenance header, verified it byte for byte, and recorded it in the manifest. The archived copy is the artifact. Writing a second copy of the source text is how a page stops matching its own evidence.
 4. **Write `sources/<date> <Title>.md`.** Sections: what it establishes, what it does not cover, notes. Bullet the claims and keep each traceable to a line in `raw/`, cited as `` `raw/<file>` `` from the vault root rather than as a wikilink, which would compete with a same-named page.
 5. **Write or update the wiki pages** the source touches (`entities/`, `concepts/`, `ideas/`). Split by mechanism, not by section heading: a playbook becomes one concept page, and each durable sub-idea becomes its own page if it outlives this source.
-6. **Update `index.md`** (every new page, one-line gloss, status noted) and append to `log.md` under `## [YYYY-MM-DD] ingest | <title>`.
-7. **Lint** (`scripts/wiki-lint.py --new-page ...`), then report.
+6. **Update `index.md`** (every new page, one line: `- [[Page]] · type · status · topics`) and append to `log.md` under `## [YYYY-MM-DD] ingest | <title>`.
+7. **Do not lint.** The script runs the linter after the session and hands the findings back once if anything fails. A second guess from the page you just wrote is worth less than the finding.
+
+## What this session cannot do
+
+The ingest session runs with the file, skills and todo toolsets only. No terminal, no code execution, no network, no browser. That is deliberate: the script does the mechanical work, so there is nothing here that needs a shell.
+
+- Arithmetic, unit conversion and time zones are out of reach. Say what needs checking under `## Open questions` and mark the number `[?]`. Do not recompute from memory.
+- A source behind a bot wall cannot be fetched. File what you were given and mark the gap.
+- Nothing outside the vault is yours to write. The run is audited against the directories where a stray write would matter.
 
 ## A document arrives in the drop zone
 
-The cron job hands you a file list, and the archive is the only durable copy of what was dropped. Order matters more than prose here.
+The cron job hands you a file list, and the archive is the only durable copy of what was dropped. The script has already done the mechanical half before the session starts: it waited for the file to settle, downloaded it out of iCloud if needed, hashed it, scanned it, archived it under the manifest, verified the copy byte for byte and removed it from the drop zone. What is left is judgement.
 
-- **Archive, verify, then delete.** Copy or move the file into `raw/` first, compare sha256 and byte count against the drop-zone file, and only then delete the drop-zone file. Reversing that order loses the document on any error.
-- **Text is filed verbatim. Binaries are not transcribed.** A pdf, docx, xlsx, pptx or epub goes to `raw/originals/<date>-<slug>.<ext>` untouched, and the source page names it. Extracted text is a lossy artifact dressed as a source, so if the content matters enough to index, the extraction belongs on the source page where it can be marked as a reading aid.
+- **Read the archived copy, not a re-typed version.** The provenance header at the top of the `raw/` file is written by the script and records the original filename and the archive date. Do not edit it, and do not add a second provenance line underneath.
+- **Text is filed verbatim. Binaries are not transcribed.** A pdf, docx, xlsx, pptx or epub sits in `raw/originals/<date>-<slug>.<ext>` untouched and the source page names it by stem. Extracted text is a lossy artifact dressed as a source, so if the content matters enough to index, the extraction belongs on the source page where it can be marked as a reading aid.
 - **Name the box it came in.** A drop zone loses provenance: no URL, no author, no date. Record what you can see, mark the rest `[?]`, and do not invent an origin because the filename hints at one.
-- **An unreadable document stays in the drop zone.** Say what failed. The script retries it and parks it after three runs. Filing a guess from a filename is worse than leaving it queued.
+- **A flagged document is parked, not filed.** The scan parks anything that looks like a credential or an identity document in `ingest/_flagged/` and the script tells you its name. Do not write pages for it, do not copy its contents into a page, and do not paraphrase around the finding.
 - **Batch the pages, not the sources.** Four documents that share a mechanism earn one concept page updated four times, not four page pairs. The ratio between sources and pages is a quality signal: one source per new page means nothing is being synthesised.
 
 ## When the pasted text is the source itself
@@ -32,7 +40,7 @@ The working case where the paste is the source: a note, a checklist, a heuristic
 
 ### Recompute arithmetic before repeating it
 
-A note that converts units, time zones, dates, or prices carries claims that are checkable in seconds and wrong often enough to matter. Script the check.
+This needs a shell, so it belongs to a manual session, not the ingest run. A note that converts units, time zones, dates, or prices carries claims that are checkable in seconds and wrong often enough to matter. Script the check.
 
 - Time zones: `zoneinfo` with a real date. `datetime(2026, 12, 1, tzinfo=ZoneInfo("America/New_York")) + timedelta(hours=8)`, then `.astimezone(ZoneInfo("Asia/Taipei"))`. A fixed offset is correct for one daylight-saving state only. Taipei has no DST, so every US and European conversion in a winter-written note moves one hour for roughly seven months of the year, and the weeks where the US and EU switch on different dates are off by an hour relative to both tables.
 - Range labels are where the errors hide: "same day", "next day", "late morning". Compute both endpoints and check the label describes the whole span. A band that runs 11 p.m. to 2 a.m. starts on one calendar day and ends on the next, and a band described as reaching "late morning" may reach early afternoon.
@@ -82,7 +90,7 @@ Nothing deletes until the destination is verified: inventory the tree, verify ev
 
 ## Retrieving a source the platform blocks
 
-Reddit answers 403 to `web_extract` and to `curl` with a browser user agent, on both the HTML and the `.json` endpoint. The body is still available through the PullPush archive, which indexes submissions and comments:
+Manual sessions only, since the ingest run has no network. Reddit answers 403 to `web_extract` and to `curl` with a browser user agent, on both the HTML and the `.json` endpoint. The body is still available through the PullPush archive, which indexes submissions and comments:
 
 ```bash
 curl -sS "https://api.pullpush.io/reddit/search/submission/?ids=<BASE36_ID>" -o pp.json
