@@ -4,7 +4,7 @@
 usage:
   python3 tests/selftest.py
 
-Exits 0 when a clean vault passes and a planted-fault vault reports all eight
+Exits 0 when a clean vault passes and a planted-fault vault reports all ten
 finding classes, non-zero otherwise. No network, no touch to a real vault.
 """
 
@@ -113,6 +113,21 @@ DIRTY = {
         Points at [[Nowhere Page]], uses an em dash \u2014 like this; and a #tag.
         Marker abuse: [[?]].
         """),
+    "sources/2026-11-20 Raw Citation.md": textwrap.dedent("""\
+        ---
+        title: 2026-11-20 Raw Citation
+        type: source
+        status: seed
+        created: 2026-11-20
+        updated: 2026-11-20
+        sources: []
+        tags: [source]
+        ---
+
+        # 2026-11-20 Raw Citation
+
+        Filed from `Wiki Raw/2026-11-20-nothing-here.md`, which does not exist.
+        """),
     "entities/Wrong Layer.md": textwrap.dedent("""\
         ---
         title: Wrong Title
@@ -170,10 +185,12 @@ def main():
 
         dirty = os.path.join(tmp, "dirty")
         build(dirty, DIRTY)
-        code, out = run(dirty, ["--new-page", "concepts/Dirty Page.md"])
+        archive = os.path.join(tmp, "archive")
+        os.makedirs(archive)
+        code, out = run(dirty, ["--new-page", "concepts/Dirty Page.md", "--raw", archive])
         codes = {f["code"] for f in out["findings"]}
         expected = {"LINK", "MARKER", "INDEX_MISSING", "INDEX_DANGLING",
-                    "ORPHAN", "SCHEMA", "DUPLICATE", "STALE", "STYLE"}
+                    "ORPHAN", "SCHEMA", "DUPLICATE", "STALE", "STYLE", "RAW_MISSING"}
         missing = expected - codes
         if missing:
             failures.append(f"dirty vault missed checks: {sorted(missing)}")
@@ -185,7 +202,7 @@ def main():
             print(f"FAIL {line}")
         return 1
     print("PASS clean vault: 0 findings")
-    print("PASS dirty vault: all 9 finding classes reported, exit 1")
+    print("PASS dirty vault: all 10 finding classes reported, exit 1")
     return 0
 
 

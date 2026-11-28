@@ -11,6 +11,8 @@ Checks
   schema     frontmatter keys, type vs directory, title vs filename vs H1,
              status vocabulary, date format, duplicate page names
   stale      a page whose `updated` predates the newest source it cites
+  raw        `Wiki Raw/<file>` cited by a page but absent from the archive,
+             and archived files that no page cites (reported, not fatal)
   style      em dash, semicolon and hashtag counts; the survey always runs,
              the pass/fail gate only covers pages named with --new-page
 
@@ -18,8 +20,11 @@ Pages are indexed by path, not by name, so two pages sharing a name are both
 checked and reported as duplicates instead of one silently shadowing the other.
 Wikilinks resolve by name, the way Obsidian resolves them.
 
-Expected false positives: an image embed in raw/ resolves in Obsidian but not
-to a page name, and index.md predates the em-dash rule.
+The raw archive lives outside the vault, so it is passed in with --raw. With
+no --raw flag the raw checks are skipped. Image embeds inside archived texts are
+not checked: they resolve in Obsidian only when the archive is open as a vault.
+
+Expected false positive: index.md predates the em-dash rule.
 
 Exit 1 when anything other than the style survey is reported.
 """
@@ -55,6 +60,7 @@ FM_RE = re.compile(r"^---\r?\n(.*?)\r?\n---\r?\n", re.S)
 H1_RE = re.compile(r"^#\s+(.+?)\s*$", re.M)
 DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 DATE_PREFIX_RE = re.compile(r"^\d{4}-\d{2}-\d{2}[- ]+")
+RAW_REF_RE = re.compile(r"`Wiki Raw/([^`\n]+)`")
 
 SECTIONS = [
     ("LINK", "links"),
@@ -65,6 +71,9 @@ SECTIONS = [
     ("SCHEMA", "schema"),
     ("DUPLICATE", "duplicate page names"),
     ("STALE", "stale"),
+    ("RAW_MISSING", "raw: cited but missing"),
+    ("RAW_UNCITED", "raw: archived but never cited"),
+    ("RAW_IN_VAULT", "raw: archive inside the vault"),
 ]
 
 
@@ -232,6 +241,50 @@ def check_stale(pages, findings):
                     )
 
 
+def check_raw(pages, root, raw_dir, findings):
+    """Cite-to-file and file-to-cite, in both directions.
+
+    A cited path that is not on disk is a broken provenance claim and fails the
+    run. An archived file nothing cites is drift, reported but not fatal: the
+    archive is allowed to hold sources a page has not been written for yet.
+    """
+    if not raw_dir:
+        return
+    if not os.path.isdir(raw_dir):
+        findings.append(("RAW_MISSING", f"archive not found: {raw_dir}"))
+        return
+    if os.path.isdir(os.path.join(root, "raw")):
+        findings.append(("RAW_IN_VAULT", f"{os.path.join(root, 'raw')} should live outside the vault"))
+    cited = set()
+    cited_dirs = set()
+    for rel, page in pages.items():
+        if page["base"] in ILLUSTRATIVE:
+            continue  # schema.md shows the shape of a path, not a real one
+        for target in RAW_REF_RE.findall(page["text"]):
+            target = target.strip()
+            if not target or "<" in target or ">" in target:
+                continue  # `<file>` is the shape of a path, not a citation
+            if target.endswith("/"):
+                cited_dirs.add(target.rstrip("/"))
+                if not os.path.isdir(os.path.join(raw_dir, target)):
+                    findings.append(("RAW_MISSING", f"{rel} -> Wiki Raw/{target}"))
+                continue
+            cited.add(target)
+            if not os.path.exists(os.path.join(raw_dir, target)):
+                findings.append(("RAW_MISSING", f"{rel} -> Wiki Raw/{target}"))
+    archived = set()
+    for dirpath, dirnames, filenames in os.walk(raw_dir):
+        dirnames[:] = [d for d in dirnames if not d.startswith(".")]
+        for name in filenames:
+            if name.startswith(".") or name == "manifest.tsv":
+                continue
+            archived.add(os.path.relpath(os.path.join(dirpath, name), raw_dir))
+    for rel in sorted(archived - cited):
+        if any(rel.startswith(d + os.sep) for d in cited_dirs):
+            continue
+        findings.append(("RAW_UNCITED", f"Wiki Raw/{rel}"))
+
+
 def style_counts(text):
     return {
         "em-dash": text.count("\u2014"),
@@ -265,6 +318,8 @@ def main() -> int:
         "Library/Mobile Documents/com~apple~CloudDocs/Obsidian/Wiki",
     )
     ap.add_argument("--vault", default=default_vault)
+    ap.add_argument("--raw", default=os.environ.get("WIKI_RAW", ""),
+                    help="raw archive directory outside the vault")
     ap.add_argument("--new-page", action="append", default=[], metavar="REL_PATH")
     ap.add_argument("--json", action="store_true")
     args = ap.parse_args()
@@ -282,6 +337,8 @@ def main() -> int:
     check_orphans(pages, findings)
     check_schema(pages, findings)
     check_stale(pages, findings)
+    raw_dir = os.path.abspath(os.path.expanduser(args.raw)) if args.raw else ""
+    check_raw(pages, root, raw_dir, findings)
     survey = check_style(pages, root, args.new_page, findings)
 
     counts = {d: sum(1 for p in pages.values() if p["layer"] == d) for d in CONTENT_DIRS}
@@ -289,15 +346,17 @@ def main() -> int:
     if args.json:
         print(json.dumps({
             "vault": root,
+            "raw": raw_dir,
             "pages": len(pages),
             "layers": counts,
             "findings": [{"code": c, "detail": d} for c, d in findings],
             "style_survey": survey,
         }, indent=2))
-        return 1 if any(c != "STYLE" for c, _ in findings) else 0
+        return 1 if any(c not in ("STYLE", "RAW_UNCITED") for c, _ in findings) else 0
 
     print(f"vault: {root}")
-    print(f"pages: {len(pages)}  ({'  '.join(f'{k} {v}' for k, v in counts.items())})\n")
+    print(f"pages: {len(pages)}  ({'  '.join(f'{k} {v}' for k, v in counts.items())})")
+    print(f"archive: {raw_dir or 'not checked, pass --raw'}\n")
     for code, label in SECTIONS:
         hits = [d for c, d in findings if c == code]
         print(f"-- {label} --")
@@ -315,7 +374,7 @@ def main() -> int:
         if len(survey) > 12:
             print(f"... and {len(survey) - 12} more")
 
-    errors = sum(1 for c, _ in findings if c != "STYLE")
+    errors = sum(1 for c, _ in findings if c not in ("STYLE", "RAW_UNCITED"))
     print(f"\n{errors} finding(s)")
     return 1 if errors else 0
 
