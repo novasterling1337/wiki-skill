@@ -377,7 +377,14 @@ def main():
             "concepts/Fresh Reach.md": "---\ntitle: Fresh Reach\ntype: concept\nstatus: growing\ncreated: 2026-11-25\nupdated: 2026-11-25\nsources: [\"[[2026-11-25 Doc]]\"]\ntags: [concept]\ntopics: [Core]\n---\n\n# Fresh Reach\n\nRead on the same day.\n",
             "concepts/Old Reach.md": "---\ntitle: Old Reach\ntype: concept\nstatus: growing\ncreated: 2026-11-20\nupdated: 2026-11-20\nsources: [\"[[2026-11-25 Doc]]\"]\ntags: [concept]\ntopics: [Core]\n---\n\n# Old Reach\n\nRead before the document arrived, and never re-read.\n",
         })
-        code, out = run(chain, [])
+        # The archive belongs to the fixture. Without --raw the linter falls back to
+        # WIKI_RAW, so this case used to read whatever vault the machine happened to
+        # have: green on a readable host, a TCC permission error on a headless one.
+        chain_archive = os.path.join(tmp, "chain-archive")
+        os.makedirs(chain_archive)
+        with open(os.path.join(chain_archive, "2026-11-25-raw-doc.md"), "w", encoding="utf-8") as fh:
+            fh.write("# Raw document\n\nThe body the source page summarizes.\n")
+        code, out = run(chain, ["--raw", chain_archive])
         stale = [f["detail"] for f in out["findings"] if f["code"] == "STALE"]
         if len(stale) != 1 or "Old Reach" not in stale[0]:
             failures.append(f"chain vault stale findings {stale}, expected one on concepts/Old Reach.md")

@@ -7,15 +7,28 @@ When the thing you are changing is the machinery the cron jobs run, not the vaul
 - Read the whole script, not the region you plan to touch. Both cron scripts are a bash wrapper around an embedded heredoc prompt, so a fuzzy patch can land inside the prompt text and quietly rewrite the instructions the agent receives. Confirm the edit is in the bash or in the prompt, then check the other one still reads sensibly.
 - Keep the prompt body's `\$PAGES` style escapes intact. If a patch tool refuses with an escape-drift warning, re-read the file and resend the string as it literally sits on disk rather than halving backslashes.
 
+## Taking an update from the remote
+
+A pull is a change to the machinery too, and the clone you are pulling into is rarely clean.
+
+1. `git status --porcelain` and `git fetch origin` first, then `git log --oneline HEAD..origin/main`. Read what is coming and whether the working tree carries anything of its own.
+2. Expect local edits that were never pushed: paragraphs added to `SKILL.md` on one machine and left uncommitted, plus untracked `references/` files. A fast-forward pull loses the working-tree content silently, and a dirty `SKILL.md` blocks or conflicts the pull outright.
+3. Preserve before pulling. Copy `SKILL.md` and every untracked reference into the scratch dir, then `git stash push -m "<what it is>" -- SKILL.md`. Naming the path matters: a stash without it takes the untracked references too. Untracked files at paths the upstream commits do not touch survive the pull untracked.
+4. `git pull --ff-only origin main`, then grep the new `SKILL.md` for one distinctive phrase per paragraph you carried (`references/maintenance.md`, `references/typefold.md`, `leaf exemptions`, and so on). Do not assume the stash content is back: re-apply what upstream lacks with targeted patches so the upstream text around it stays intact, and stop when every grep returns a hit.
+5. Run the test suite before trusting the pull (see below). Upstream HEAD can be red.
+6. Commit the re-applied paragraphs locally with a message saying they are local-only, and do not push. Whether they belong upstream is the owner's call, so say in the reply that they are not on the remote and offer the two ways to carry them.
+7. Check the other host read-only before proposing anything: `ssh nova@macmini 'cd ~/.hermes/skills/note-taking/wiki && git log -1 --format=%h && git status --porcelain'` and the deployed script hash. The upstream commits are usually pushed from macmini, so its cron jobs already run the new code and only the local commit needs carrying.
+
 ## Verification order, every time
 
 1. Syntax gate: `bash -n scripts/wiki-ingest.sh`, `bash -n scripts/wiki-lint-weekly.sh`, and `python3 -c "import ast; ast.parse(open('scripts/wiki-lint.py').read())"`. A broken linter exits non-zero on every tick, so the weekly job reports a failure it cannot fix.
-2. Dry-run both cron entry points (`--dry-run`). Neither starts a session. Each resolves the same environment and paths cron will use, which is where a bad default shows up.
-3. Run the linter against the live vault and expect 0 findings. Findings that predate your edit stay predate-your-edit: name them in the reply, do not fold a repair into a feature change.
-4. A new lint code gets negative-tested in a scratch copy of the vault (`cp -R` the `wiki/` tree into the scratch dir, break exactly one thing, confirm the code fires and the exit is 1). Never demonstrate a check by breaking the real vault, and never leave a scratch tree where a cron run could find it.
-5. Deploy: `scripts/install.sh` copies to `${HERMES_HOME}/scripts` and compares sha256. Cron refuses paths outside that directory, so an edited repo copy is inert until install runs.
-6. Compare hashes between the repo copy and the deployed copy on every machine that runs cron. Identical output from `shasum -a 256` on both sides is the proof, not the install line.
-7. `chmod +x` any script you changed and commit the mode change. `install.sh` sets the bit on the deployed copy, but a dry-run invokes the repo copy, so a fresh clone of a mode-644 script fails with permission denied before it can tell you anything.
+2. `python3 tests/selftest.py` and expect every case to pass. It is the only check that exercises the finding classes against fixtures, so it catches a rule that landed without its fixture being updated, which a live-vault lint cannot show on a clean vault. When a rule and a fixture disagree, the rule is the contract and the fixture is stale: fix the fixture, never weaken the rule to make a test green.
+3. Dry-run both cron entry points (`--dry-run`). Neither starts a session. Each resolves the same environment and paths cron will use, which is where a bad default shows up.
+4. Run the linter against the live vault and expect 0 findings. Findings that predate your edit stay predate-your-edit: name them in the reply, do not fold a repair into a feature change. Read the `pages:` line too, since an all-zero layer count is a false clean.
+5. A new lint code gets negative-tested in a scratch copy of the vault (`cp -R` the `wiki/` tree into the scratch dir, break exactly one thing, confirm the code fires and the exit is 1). Never demonstrate a check by breaking the real vault, and never leave a scratch tree where a cron run could find it.
+6. Deploy: `scripts/install.sh` copies to `${HERMES_HOME}/scripts` and compares sha256. Cron refuses paths outside that directory, so an edited repo copy is inert until install runs.
+7. Compare hashes between the repo copy and the deployed copy on every machine that runs cron. Identical output from `shasum -a 256` on both sides is the proof, not the install line. Only `wiki-ingest.sh` and `wiki-lint-weekly.sh` are deployed: the deployed shells resolve `wiki-lint.py` and `wiki-log-rotate.py` from the skill repo path, so a missing copy of a `.py` under `${HERMES_HOME}/scripts` is by design and hashing it reports drift that is not there.
+8. `chmod +x` any script you changed and commit the mode change. `install.sh` sets the bit on the deployed copy, but a dry-run invokes the repo copy, so a fresh clone of a mode-644 script fails with permission denied before it can tell you anything.
 
 ## The second machine
 
