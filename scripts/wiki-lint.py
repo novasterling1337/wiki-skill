@@ -104,6 +104,7 @@ SECTIONS = [
     ("TOPIC_MISSING", "topics: page has none"),
     ("TOPIC_NO_MAP", "topics: no such map"),
     ("MAP_MISSING", "maps: page missing from its own map"),
+    ("MAP_ENTRY_OFFTOPIC", "maps: entry whose page does not name the topic"),
     ("ORPHAN", "orphans"),
     ("SCHEMA", "schema"),
     ("STRAY_FILE", "stray files outside the six layers"),
@@ -524,13 +525,38 @@ def sources_entries(page):
     return list_entries(page, "sources")
 
 
-def check_topics(pages, findings):
+MAP_ENTRY_RE = re.compile(r"^\s*[-*]\s+(.*)$")
+
+
+def map_entries(page):
+    """The wikilinks on a map's bullet lines, which are its index entries.
+
+    Prose in a map may point at a page without claiming it as a member of the
+    topic, so only the bullet lines count as entries. A table row is not an
+    entry either: the schema's map shape is a list with a line of reason.
+    """
+    out = []
+    for line in page["body"].splitlines():
+        m = MAP_ENTRY_RE.match(line)
+        if not m:
+            continue
+        for target in wikilinks(m.group(1)):
+            out.append(target)
+    return out
+
+
+def check_topics(pages, names, findings):
     """Every content page names a topic, every topic has a map, every map lists its pages.
 
     Folders encode page type only, so the topic axis has to be enforceable in
     metadata or it decays into a tag nobody reads. A topic with no map is a
     dead end for a human browsing, and a page absent from its own map is
     invisible from the one place that is supposed to hold the whole topic.
+
+    The relation runs both ways in the schema, so it is checked both ways. A map
+    entry for a page that never names the topic is a second entry point to that
+    page, which is how a folded topic comes back without anyone deciding to keep
+    it: the file survives, nobody browses it, and every other check passes.
     """
     maps = {p["name"]: p for p in pages.values() if p["layer"] == "maps"}
     for rel in content_rels(pages):
@@ -548,6 +574,21 @@ def check_topics(pages, findings):
                 continue
             if topic in list_entries(pages[rel], "topics") and pages[rel]["name"] not in listed:
                 findings.append(("MAP_MISSING", f"{topic} -> {rel}"))
+    for topic, page in sorted(maps.items()):
+        for name in map_entries(page):
+            hits = names.get(name)
+            if not hits:
+                continue  # a red link is LINK's finding, and a raw note is not a page
+            entry = pages[hits[0]]
+            if entry["layer"] not in CONTENT_DIRS or entry["layer"] == "maps":
+                continue
+            if topic in list_entries(entry, "topics"):
+                continue
+            their = ", ".join(list_entries(entry, "topics")) or "none"
+            findings.append((
+                "MAP_ENTRY_OFFTOPIC",
+                f"{topic} -> [[{name}]] names no {topic} in its topics (page says: {their})",
+            ))
 
 
 def check_claim_sources(pages, findings):
@@ -1071,7 +1112,7 @@ def main() -> int:
     findings = []
     check_links(pages, names, raw_names, findings)
     check_index(pages, names, findings)
-    check_topics(pages, findings)
+    check_topics(pages, names, findings)
     check_orphans(pages, findings)
     check_schema(pages, findings)
     check_stray_files(pages, findings)

@@ -4,8 +4,8 @@
 usage:
   python3 tests/selftest.py
 
-Exits 0 when a clean vault passes and a planted-fault vault reports all ten
-finding classes, non-zero otherwise. No network, no touch to a real vault.
+Exits 0 when a clean vault passes and a planted-fault vault reports every
+finding class it plants, non-zero otherwise. No network, no touch to a real vault.
 """
 
 import hashlib
@@ -471,6 +471,7 @@ def main():
                 ## Maps
 
                 - [[Core]] · map · growing · Core
+                - [[Folded]] · map · growing · Folded
                 """),
             "maps/Core.md": textwrap.dedent("""\
                 ---
@@ -497,6 +498,24 @@ def main():
 
                 - [[Side A]] · [[Side B]]
                 """),
+            # A map that survived a fold: its entries are pages that never name
+            # the topic, so nobody browsing it reaches a member of it.
+            "maps/Folded.md": textwrap.dedent("""\
+                ---
+                title: Folded
+                type: map
+                status: growing
+                created: 2026-11-20
+                updated: 2026-11-20
+                sources: []
+                tags: [map]
+                topics: [Folded]
+                ---
+
+                # Folded
+
+                - [[Gapped]]: filed here before the topic was folded away.
+                """),
             "sources/2026-11-20 S1.md": "---\ntitle: 2026-11-20 S1\ntype: source\nstatus: stable\ncreated: 2026-11-20\nupdated: 2026-11-20\nsources: []\ntags: [source]\ntopics: [Core]\n---\n\n# 2026-11-20 S1\n\n[[Gapped]] [[Side A]] [[Side B]]\n",
             "sources/2026-11-20 S2, with comma.md": "---\ntitle: 2026-11-20 S2, with comma\ntype: source\nstatus: stable\ncreated: 2026-11-20\nupdated: 2026-11-20\nsources: []\ntags: [source]\ntopics: [Core]\n---\n\n# 2026-11-20 S2, with comma\n\n[[Gapped]]\n",
             "sources/2026-11-20 S3.md": "---\ntitle: 2026-11-20 S3\ntype: source\nstatus: stable\ncreated: 2026-11-20\nupdated: 2026-11-20\nsources: []\ntags: [source]\ntopics: [Core]\n---\n\n# 2026-11-20 S3\n\n[[Gapped]]\n",
@@ -515,9 +534,13 @@ def main():
             "LINK_ALIAS",
             "OPEN_QUESTIONS_MISSING",
             "TOP_SOURCE_BLOCK",
+            "MAP_ENTRY_OFFTOPIC",
         ):
             if want_code not in extra_codes:
                 failures.append(f"extra vault missed {want_code}; got {sorted(extra_codes)}")
+        offtopic = [f["detail"] for f in out["findings"] if f["code"] == "MAP_ENTRY_OFFTOPIC"]
+        if len(offtopic) != 1 or "Gapped" not in offtopic[0]:
+            failures.append(f"extra vault MAP_ENTRY_OFFTOPIC {offtopic}, expected one naming Gapped")
         # Sync index and confirm INDEX_DRIFT clears and is idempotent.
         code, out = run(extra_v, ["--raw", "", "--sync-index"])
         if not out.get("index_synced"):
@@ -539,7 +562,7 @@ def main():
     print("PASS drift vault: a provenance paragraph forgiven, an edited document reported, exit 0")
     print("PASS chain vault: staleness followed through the source page to the document behind it")
     print("PASS stamp: five keys written, updated untouched, maps skipped, idempotent on the second run")
-    print("PASS extra: stable-with-gaps, INDEX_DRIFT + --sync-index, STRAY_FILE, CONTRADICTION_ONESIDED, LINK_ALIAS, OPEN_QUESTIONS_MISSING, TOP_SOURCE_BLOCK")
+    print("PASS extra: stable-with-gaps, INDEX_DRIFT + --sync-index, STRAY_FILE, CONTRADICTION_ONESIDED, LINK_ALIAS, OPEN_QUESTIONS_MISSING, TOP_SOURCE_BLOCK, MAP_ENTRY_OFFTOPIC")
     return 0
 
 
