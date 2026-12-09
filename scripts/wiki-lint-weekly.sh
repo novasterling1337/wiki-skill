@@ -43,6 +43,7 @@ LOCK="$STATE/wiki-ingest.lock.d"      # the ingest job's lock: never two writers
 
 AGENT_TIMEOUT="${WIKI_LINT_BUDGET:-1200}"    # agent run budget, seconds
 MAX_TURNS="${WIKI_LINT_MAX_TURNS:-40}"
+TOOLSETS="${WIKI_LINT_TOOLSETS:-file,skills,todo}"
 LOCK_WAIT="${WIKI_LINT_LOCK_WAIT:-900}"      # give an in-flight ingest this long
 REPORT_CAP=15                                # findings echoed when some remain
 DRY_RUN=0
@@ -94,9 +95,9 @@ trap 'rm -rf "$LOCK"; [ -n "$PROMPT_FILE" ] && rm -f "$PROMPT_FILE"; rm -f "$J_B
 # stay. A quiet week rotates nothing and prints nothing.
 if [ -f "$ROTATE" ]; then
     if [ "$DRY_RUN" = 1 ]; then
-        rot="$("$PY" "$ROTATE" --pages "$PAGES" --dry-run 2>>"$LOG" || true)"
+        rot="$("$PY" "$ROTATE" --pages "$PAGES" --keep 10 --dry-run 2>>"$LOG" || true)"
     else
-        rot="$("$PY" "$ROTATE" --pages "$PAGES" 2>>"$LOG" || true)"
+        rot="$("$PY" "$ROTATE" --pages "$PAGES" --keep 10 2>>"$LOG" || true)"
     fi
     [ -n "$rot" ] && log "rotate: $rot"
 fi
@@ -111,19 +112,17 @@ except Exception:
     print("?")' "$1" 2>/dev/null
 }
 
+# Stamp derived keys and sync index.md deterministically before the exit check:
+# neither needs an LLM session, and pure index drift resolves at zero cost.
+# Frontmatter only. Never touches `updated`.
+if [ "$DRY_RUN" != 1 ]; then
+    prep="$("$PY" "$LINT" --vault "$PAGES" --raw "$RAW" --stamp --sync-index 2>>"$LOG" \
+        | grep -E '^(stamp|index): ' || true)"
+    [ -n "$prep" ] && log "$prep"
+fi
+
 "$PY" "$LINT" --vault "$PAGES" --raw "$RAW" --json >"$J_BEFORE" 2>>"$LOG"
 rc=$?
-
-# The stamp pass runs before the exit check, because it is deterministic and
-# needs no session: the dashboard's health columns are a property of the files,
-# and a week where nothing else needed fixing is exactly when they go stale.
-# Frontmatter only. It never touches `updated`, so a stamped page still reads
-# as old as its last real read.
-if [ "$rc" != 2 ] && [ "$DRY_RUN" != 1 ]; then
-    stamp="$("$PY" "$LINT" --vault "$PAGES" --raw "$RAW" --stamp 2>>"$LOG" \
-        | grep '^stamp: ' || true)"
-    [ -n "$stamp" ] && log "$stamp"
-fi
 
 if [ "$rc" -eq 2 ]; then
     log "linter could not run, rc=2"
@@ -190,8 +189,6 @@ Fix directly, without asking
   - an index.md line pointing at no page: remove that line
   - a sources: entry written as a path or backtick instead of a [[wikilink]]: make it a link
   - a wikilink that is a typo for an existing page: fix the link
-  - a stale page whose updated date predates a source it cites: bump updated to that
-    source page's created date
   - an orphan: add one wikilink to it from the page that is actually related. Do not
     link from index.md, log.md, schema.md or a map, control files and maps do not count
     as inbound. If no existing page relates to it, leave it and say so.
@@ -202,7 +199,7 @@ Fix directly, without asking
   - a topic with no map: create maps/<Topic>.md with frontmatter (title, type: map,
     status: growing, dates, sources: [], topics: [<Topic>], tags: [map]), an orientation
     line, the pages by layer with one line of reason each, and what the topic still
-    lacks. Take the reasons from index.md, never from your own reading.
+    lacks. Write each one-line reason from the page itself, never invent claims.
   - a page missing from its own map: add its line to that map, in the right layer block.
   - an empty sources: on a concept, entity, idea or synthesis page: cite the source pages
     the claims rest on. If a claim rests on nothing archived, mark it [?] in the body and
@@ -214,13 +211,18 @@ Fix directly, without asking
     under another name, correct the link. If it does not exist, remove the entry rather than
     invent a page.
   - a supersession recorded on one side only: add the reciprocal entry to the other page.
+  - a contradiction recorded on one side only: add the reciprocal contradicts: entry to the
+    other page.
   - a contested page missing from '## Open contradictions' in its map: add the line, naming
     the other page and what each side holds. Do not pick a side.
   - a warning callout labelled anything other than Contradiction or Evidence: relabel it.
     Never change what the callout says.
 
 Leave alone and report
-  - duplicate page names. Do not rename and do not delete a file.
+  - a stale page whose updated date predates its evidence. Never bump updated without
+    re-reading the newer source and updating the prose.
+  - duplicate page names or stray files outside the six layers. Do not rename and do not
+    delete a file.
   - a red link to a page that should exist but does not. A red link is a to-do, not a
     mistake. Never invent a page or a fact to make a link resolve.
   - two pages disagreeing. That is information. Do not resolve it.
@@ -231,17 +233,16 @@ Hard limits
   - Never delete a page. Never rename a page file. Never edit a raw source.
   - House style for any sentence you write: no em dashes, no semicolons, no hashtags.
 
-Finish with
-  "$PY" "$LINT" --vault "$PAGES" --raw "$RAW"
+You have no shell in this session. The script re-runs the linter, stamps derived keys,
+and syncs index.md automatically after you finish.
 
 If you record the pass in log.md, use the file's existing entry heading,
   ## [YYYY-MM-DD] lint | <what was repaired>
 and one short paragraph under it, the way the earlier entries read.
 
-Then print three short blocks and nothing else:
+Then print two short blocks and nothing else:
   fixed: one line per page you changed, path plus what changed
   left: one line per finding you did not fix, with the reason on the same line
-  lint now: the finding count from the re-run
 EOF
 
 # ---------------------------------------------------------------- run
@@ -249,7 +250,7 @@ log "repair pass: starting session over $before finding(s)"
 out=$(
     timeout $((AGENT_TIMEOUT + 180)) "$HERMES_BIN" chat \
         --query-file "$PROMPT_FILE" --oneshot -Q \
-        -s wiki --yolo --max-turns "$MAX_TURNS" --run-budget "$AGENT_TIMEOUT" \
+        -s wiki -t "$TOOLSETS" --yolo --max-turns "$MAX_TURNS" --run-budget "$AGENT_TIMEOUT" \
         --in "$ROOT" 2>&1
 )
 rc=$?
@@ -257,6 +258,9 @@ out=$(printf '%s\n' "$out" | sed 's/\r$//' | grep -vE '^session_id: ' | grep -v 
         | sed '/^[[:space:]]*$/d' | tail -n 40)
 
 # ---------------------------------------------------------------- post-check
+post_prep="$("$PY" "$LINT" --vault "$PAGES" --raw "$RAW" --stamp --sync-index 2>>"$LOG" \
+    | grep -E '^(stamp|index): ' || true)"
+[ -n "$post_prep" ] && log "post-repair $post_prep"
 "$PY" "$LINT" --vault "$PAGES" --raw "$RAW" --json >"$J_AFTER" 2>>"$LOG"
 rc_after=$?
 after="$(count_findings "$J_AFTER")"

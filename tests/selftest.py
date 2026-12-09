@@ -449,6 +449,77 @@ def main():
         if out.get("stamped"):
             failures.append(f"stamp is not idempotent: second run rewrote {out['stamped']}")
 
+        # New checks: stable-with-gaps gate, INDEX_DRIFT + --sync-index, STRAY_FILE,
+        # CONTRADICTION_ONESIDED, and binary drift stamping.
+        extra_v = os.path.join(tmp, "extra")
+        build(extra_v, {
+            "index.md": textwrap.dedent("""\
+                # Index
+
+                ## Concepts
+
+                - [[Gapped]] · concept · growing · Core
+                - [[Side A]] · concept · seed · Core
+                - [[Side B]] · concept · seed · Core
+
+                ## Sources
+
+                - [[2026-11-20 S1]] · source · stable · Core
+                - [[2026-11-20 S2, with comma]] · source · stable · Core
+                - [[2026-11-20 S3]] · source · stable · Core
+
+                ## Maps
+
+                - [[Core]] · map · growing · Core
+                """),
+            "maps/Core.md": textwrap.dedent("""\
+                ---
+                title: Core
+                type: map
+                status: growing
+                created: 2026-11-20
+                updated: 2026-11-20
+                sources: []
+                tags: [map]
+                topics: [Core]
+                ---
+
+                # Core
+
+                - [[2026-11-20 S1]]
+                - [[2026-11-20 S2, with comma]]
+                - [[2026-11-20 S3]]
+                - [[Gapped]]
+                - [[Side A]]
+                - [[Side B]]
+
+                ## Open contradictions
+
+                - [[Side A]] · [[Side B]]
+                """),
+            "sources/2026-11-20 S1.md": "---\ntitle: 2026-11-20 S1\ntype: source\nstatus: stable\ncreated: 2026-11-20\nupdated: 2026-11-20\nsources: []\ntags: [source]\ntopics: [Core]\n---\n\n# 2026-11-20 S1\n\n[[Gapped]] [[Side A]] [[Side B]]\n",
+            "sources/2026-11-20 S2, with comma.md": "---\ntitle: 2026-11-20 S2, with comma\ntype: source\nstatus: stable\ncreated: 2026-11-20\nupdated: 2026-11-20\nsources: []\ntags: [source]\ntopics: [Core]\n---\n\n# 2026-11-20 S2, with comma\n\n[[Gapped]]\n",
+            "sources/2026-11-20 S3.md": "---\ntitle: 2026-11-20 S3\ntype: source\nstatus: stable\ncreated: 2026-11-20\nupdated: 2026-11-20\nsources: []\ntags: [source]\ntopics: [Core]\n---\n\n# 2026-11-20 S3\n\n[[Gapped]]\n",
+            "concepts/Gapped.md": "---\ntitle: Gapped\ntype: concept\nstatus: stable\ncreated: 2026-11-20\nupdated: 2026-11-20\nsources: [\"[[2026-11-20 S1]]\", \"[[2026-11-20 S2, with comma]]\", \"[[2026-11-20 S3]]\"]\ntags: [concept]\ntopics: [Core]\n---\n\n# Gapped\n\nThree sources but still has an open premise [?].\n",
+            "concepts/Side A.md": "---\ntitle: Side A\ntype: concept\nstatus: seed\ncreated: 2026-11-20\nupdated: 2026-11-20\nsources: [\"[[2026-11-20 S1]]\"]\ntags: [concept]\ntopics: [Core]\ncontradicts: [\"[[Side B]]\"]\n---\n\n# Side A\n\nDisagrees with [[Side B]].\n",
+            "concepts/Side B.md": "---\ntitle: Side B\ntype: concept\nstatus: seed\ncreated: 2026-11-20\nupdated: 2026-11-20\nsources: [\"[[2026-11-20 S1]]\"]\ntags: [concept]\ntopics: [Core]\n---\n\n# Side B\n\nNo reciprocal contradicts edge.\n",
+            "_probe.md": "# Stray probe\n",
+        })
+        code, out = run(extra_v, ["--raw", ""])
+        extra_codes = {f["code"] for f in out["findings"]}
+        for want_code in ("STATUS_PROMOTION", "INDEX_DRIFT", "STRAY_FILE", "CONTRADICTION_ONESIDED"):
+            if want_code not in extra_codes:
+                failures.append(f"extra vault missed {want_code}; got {sorted(extra_codes)}")
+        # Sync index and confirm INDEX_DRIFT clears and is idempotent.
+        code, out = run(extra_v, ["--raw", "", "--sync-index"])
+        if not out.get("index_synced"):
+            failures.append("sync-index did not report index_synced=True on drifted index")
+        if any(f["code"] == "INDEX_DRIFT" for f in out["findings"]):
+            failures.append(f"sync-index left INDEX_DRIFT findings: {out['findings']}")
+        code, out = run(extra_v, ["--raw", "", "--sync-index"])
+        if out.get("index_synced"):
+            failures.append("sync-index is not idempotent on second run")
+
     if failures:
         for line in failures:
             print(f"FAIL {line}")
@@ -460,6 +531,7 @@ def main():
     print("PASS drift vault: a provenance paragraph forgiven, an edited document reported, exit 0")
     print("PASS chain vault: staleness followed through the source page to the document behind it")
     print("PASS stamp: five keys written, updated untouched, maps skipped, idempotent on the second run")
+    print("PASS extra: stable-with-gaps, INDEX_DRIFT + --sync-index, STRAY_FILE, CONTRADICTION_ONESIDED")
     return 0
 
 

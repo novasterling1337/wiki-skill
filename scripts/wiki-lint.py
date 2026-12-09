@@ -95,11 +95,13 @@ SECTIONS = [
     ("MARKER", "markers"),
     ("INDEX_MISSING", "index: page not listed"),
     ("INDEX_DANGLING", "index: entry with no page"),
+    ("INDEX_DRIFT", "index: metadata disagrees with frontmatter"),
     ("TOPIC_MISSING", "topics: page has none"),
     ("TOPIC_NO_MAP", "topics: no such map"),
     ("MAP_MISSING", "maps: page missing from its own map"),
     ("ORPHAN", "orphans"),
     ("SCHEMA", "schema"),
+    ("STRAY_FILE", "stray files outside the six layers"),
     ("DUPLICATE", "duplicate page names"),
     ("STALE", "stale: page older than the evidence under it"),
     ("RAW_MISSING", "raw: cited but missing"),
@@ -112,6 +114,7 @@ SECTIONS = [
     ("STATUS_PROMOTION", "status: does not match the evidence under the page"),
     ("SUPERSEDES_INVALID", "supersession: entry that resolves to nothing"),
     ("SUPERSEDES_ONESIDED", "supersession: recorded on one page only"),
+    ("CONTRADICTION_ONESIDED", "contradictions: recorded on one page only"),
     ("CONTRADICTION_UNLISTED", "contradictions: not listed on the topic map"),
     ("WARNING_LABEL", "callouts: label outside Contradiction or Evidence"),
 ]
@@ -213,6 +216,25 @@ def check_links(pages, names, raw_names, findings):
             findings.append(("MARKER", f"{rel} -> [[?]] is a link, write plain [?]"))
 
 
+INDEX_ROW_RE = re.compile(
+    r"^-\s+\[\[([^\]|#]+)\]\]\s*·\s*([^·]+?)\s*·\s*([^·]+?)\s*·\s*(.+?)\s*$"
+)
+INDEX_ORDER = (
+    ("ideas", "Ideas"),
+    ("entities", "Entities"),
+    ("concepts", "Concepts"),
+    ("syntheses", "Syntheses"),
+    ("sources", "Sources"),
+    ("maps", "Maps"),
+)
+DEFAULT_INDEX_HEADER = (
+    "# Index\n\n"
+    "Catalog of every page in this wiki: one line per page, by type. "
+    "Read it first when answering a question or ingesting a source, and open "
+    "the page or its topic map for the reason it is there.\n"
+)
+
+
 def check_index(pages, names, findings):
     index = next((p for p in pages.values() if p["base"] == "index.md"), None)
     if not index:
@@ -225,6 +247,80 @@ def check_index(pages, names, findings):
     for target in sorted(listed):
         if target not in names:
             findings.append(("INDEX_DANGLING", f"index.md -> [[{target}]]"))
+    for line in index["text"].splitlines():
+        m = INDEX_ROW_RE.match(line.strip())
+        if not m:
+            continue
+        name = m.group(1).strip()
+        itype = m.group(2).strip()
+        istatus = m.group(3).strip()
+        itopics = [t.strip() for t in m.group(4).split("·") if t.strip()]
+        hits = names.get(name)
+        if not hits:
+            continue
+        page = pages[hits[0]]
+        fm = page["fm"]
+        diffs = []
+        if fm.get("type") and fm["type"] != itype:
+            diffs.append(f"type: index={itype}, page={fm['type']}")
+        if fm.get("status") and fm["status"] != istatus:
+            diffs.append(f"status: index={istatus}, page={fm['status']}")
+        ptopics = list_entries(page, "topics")
+        if ptopics and set(ptopics) != set(itopics):
+            diffs.append(f"topics: index={itopics}, page={ptopics}")
+        if diffs:
+            findings.append(("INDEX_DRIFT", f"index.md -> [[{name}]] ({'; '.join(diffs)})"))
+
+
+def sync_index(pages, root):
+    """Deterministically regenerate index.md from page frontmatter.
+
+    Preserves any intro text above the first `## ` heading. Returns True if
+    index.md was written, False if already current.
+    """
+    index_path = os.path.join(root, "index.md")
+    header = DEFAULT_INDEX_HEADER
+    if os.path.isfile(index_path):
+        existing = open(index_path, encoding="utf-8", errors="replace").read()
+        m = re.search(r"^##\s+", existing, re.M)
+        if m and existing[:m.start()].strip():
+            header = existing[:m.start()].rstrip() + "\n"
+    else:
+        existing = ""
+
+    sections = [header.rstrip("\n")]
+    for layer, heading in INDEX_ORDER:
+        layer_pages = sorted(
+            (p for p in pages.values() if p["layer"] == layer),
+            key=lambda p: p["name"].lower(),
+        )
+        if not layer_pages:
+            continue
+        lines = [f"\n## {heading}\n"]
+        for p in layer_pages:
+            ptype = p["fm"].get("type") or CONTENT_DIRS[layer]
+            pstatus = p["fm"].get("status") or "seed"
+            ptopics = list_entries(p, "topics") or [p["name"]]
+            topics_str = " · ".join(ptopics)
+            lines.append(f"- [[{p['name']}]] · {ptype} · {pstatus} · {topics_str}")
+        sections.append("\n".join(lines))
+
+    rebuilt = "\n".join(sections) + "\n"
+    if rebuilt == existing:
+        return False
+    with open(index_path, "w", encoding="utf-8") as fh:
+        fh.write(rebuilt)
+    return True
+
+
+def check_stray_files(pages, findings):
+    """Report markdown files under wiki/ that sit outside the six layers, control files, and log/."""
+    for rel, page in sorted(pages.items()):
+        if page["layer"] in CONTENT_DIRS or page["layer"] == "log":
+            continue
+        if page["layer"] == "" and page["base"] in CONTROL_FILES:
+            continue
+        findings.append(("STRAY_FILE", rel))
 
 
 def check_orphans(pages, findings):
@@ -360,6 +456,29 @@ def check_evidence(pages, raw_names, findings):
         )
 
 
+def split_inline_list(inner: str):
+    """Split a YAML inline list body on commas outside single/double quotes."""
+    parts = []
+    buf = []
+    quote = None
+    for ch in inner:
+        if quote:
+            buf.append(ch)
+            if ch == quote:
+                quote = None
+        elif ch in ("\"", "'"):
+            quote = ch
+            buf.append(ch)
+        elif ch == ",":
+            parts.append("".join(buf))
+            buf = []
+        else:
+            buf.append(ch)
+    if buf:
+        parts.append("".join(buf))
+    return parts
+
+
 def list_entries(page, key):
     """The values of a frontmatter key, inline list or block list."""
     m = FM_RE.match(page["text"])
@@ -373,7 +492,7 @@ def list_entries(page, key):
         inline = clean(line.partition(":")[2])
         if inline.startswith("["):
             inner = inline[1:-1] if inline.endswith("]") else inline[1:]
-            for part in inner.split(","):
+            for part in split_inline_list(inner):
                 item = clean(part)
                 if item:
                     out.append(item)
@@ -461,10 +580,15 @@ def check_status_promotion(pages, gaps, findings):
         n = len(sources_entries(pages[rel]))
         if not n:
             continue  # SOURCES_EMPTY already reports it
-        want = "seed" if n == 1 else ("growing" if n == 2 else "stable")
+        if n == 1:
+            want = "seed"
+        elif n == 2 or gaps.get(rel):
+            want = "growing"
+        else:
+            want = "stable"
         if status == want:
             continue
-        if status == "stable" and want == "stable" and gaps.get(rel):
+        if status == "stable" and n >= 3 and gaps.get(rel):
             findings.append(("STATUS_PROMOTION",
                              f"{rel} is stable with {gaps[rel]} [?] left, should be growing"))
             continue
@@ -525,17 +649,36 @@ def is_contested(page):
     return bool(list_entries(page, "contradicts")) or bool(CONTRADICTION_RE.search(page["body"]))
 
 
-def check_disagreements(pages, findings):
+def check_disagreements(pages, names, findings):
     """A contradiction only one page knows about is a contradiction nobody found.
 
-    Flagging both pages is already the rule. This checks the second half: the
-    topic map carries the pair under `## Open contradictions`, so a human
-    browsing the topic meets the disagreement without opening both pages.
+    Checks both halves: (1) `contradicts:` is symmetric across the pair of
+    pages, and (2) the topic map carries contested pages under
+    `## Open contradictions`, so a human browsing the topic meets the
+    disagreement without opening both pages.
     """
     maps = {p["name"]: p for p in pages.values() if p["layer"] == "maps"}
     for rel in content_rels(pages):
         page = pages[rel]
-        if page["layer"] == "maps" or not is_contested(page):
+        if page["layer"] == "maps":
+            continue
+        for entry in list_entries(page, "contradicts"):
+            m = LINK_RE.fullmatch(entry.strip())
+            if not m:
+                continue
+            target = m.group(1).strip()
+            if target == page["name"] or target not in names:
+                continue
+            other = pages[names[target][0]]
+            other_links = set()
+            for e in list_entries(other, "contradicts"):
+                em = LINK_RE.fullmatch(e.strip())
+                if em:
+                    other_links.add(em.group(1).strip())
+            if page["name"] not in other_links:
+                findings.append(("CONTRADICTION_ONESIDED",
+                                 f"{rel} says contradicts [[{target}]] but that page has no contradicts: [[{page['name']}]]"))
+        if not is_contested(page):
             continue
         for topic in list_entries(page, "topics"):
             map_page = maps.get(topic)
@@ -853,6 +996,8 @@ def main() -> int:
     ap.add_argument("--stamp", action="store_true",
                     help="write the derived health keys (evidence, stale, drift, gaps, cited) "
                          "into page frontmatter, without touching updated")
+    ap.add_argument("--sync-index", action="store_true",
+                    help="deterministically regenerate index.md from page frontmatter")
     ap.add_argument("--json", action="store_true")
     args = ap.parse_args()
 
@@ -880,6 +1025,11 @@ def main() -> int:
                     raw_names.add(name)
 
     pages = load(root)
+    index_synced = False
+    if args.sync_index:
+        index_synced = sync_index(pages, root)
+        if index_synced:
+            pages = load(root)
     names = name_index(pages)
     findings = []
     check_links(pages, names, raw_names, findings)
@@ -887,6 +1037,7 @@ def main() -> int:
     check_topics(pages, findings)
     check_orphans(pages, findings)
     check_schema(pages, findings)
+    check_stray_files(pages, findings)
     check_evidence(pages, raw_names, findings)
     check_claim_sources(pages, findings)
     gaps = gap_counts(pages)
@@ -894,7 +1045,7 @@ def main() -> int:
     if raw_dir:
         check_source_links(pages, names, raw_names, findings)
     check_supersession(pages, names, findings)
-    check_disagreements(pages, findings)
+    check_disagreements(pages, names, findings)
     check_callouts(pages, findings)
     fanout = source_fanout(pages)
     check_raw(pages, root, raw_dir, findings)
@@ -905,9 +1056,12 @@ def main() -> int:
 
     stamped = []
     if args.stamp:
-        stamped = apply_stamp(pages, raw_names,
-                              {os.path.splitext(os.path.basename(n))[0] for n, _ in drift},
-                              gaps)
+        drifted_set = set()
+        for n, _ in drift:
+            base = os.path.basename(n)
+            drifted_set.add(base)
+            drifted_set.add(os.path.splitext(base)[0])
+        stamped = apply_stamp(pages, raw_names, drifted_set, gaps)
     stampable = [r for r in content_rels(pages) if pages[r]["layer"] != "maps"]
 
     counts = {d: sum(1 for p in pages.values() if p["layer"] == d) for d in CONTENT_DIRS}
@@ -924,6 +1078,7 @@ def main() -> int:
             "gap_survey": gaps,
             "fanout_survey": fanout,
             "stamped": stamped,
+            "index_synced": index_synced,
         }, indent=2))
         return 1 if any(c not in optional for c, _ in findings) else 0
 
@@ -934,6 +1089,8 @@ def main() -> int:
         print(f"stamp: {len(stamped)} of {len(stampable)} page(s) rewritten"
               + (f", {len(stampable) - len(stamped)} already current" if stamped else
                  ", all already current"))
+    if args.sync_index:
+        print("index: regenerated" if index_synced else "index: already current")
     print()
     for code, label in SECTIONS:
         hits = [d for c, d in findings if c == code]

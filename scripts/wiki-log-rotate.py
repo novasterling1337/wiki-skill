@@ -55,7 +55,7 @@ def main() -> int:
     ap.add_argument("--max-chars", type=int, default=20000)
     ap.add_argument("--target-chars", type=int, default=0,
                     help="drain the live log back to this size (default 60%% of --max-chars)")
-    ap.add_argument("--keep", type=int, default=3,
+    ap.add_argument("--keep", type=int, default=10,
                     help="never leave fewer entries than this in log.md")
     ap.add_argument("--dry-run", action="store_true")
     args = ap.parse_args()

@@ -10,10 +10,15 @@ The idea it encodes: the wiki is a persistent, compounding artifact that the age
 | --- | --- |
 | `SKILL.md` | the skill: triggers, vault contract, ingest / query / lint operations, invariants, style |
 | `references/ingest.md` | the long ingest procedure: digest vs source, recomputing arithmetic, `[?]` premises, corpus moves, blocked sources |
-| `scripts/wiki-lint.py` | the health check, stdlib only, no network, no LLM |
-| `scripts/wiki-ingest.sh` | cron entry point that drains the drop zone: hash, dedupe, one agent session, verify |
-| `scripts/install.sh` | copies the entry point into `${HERMES_HOME:-$HOME/.hermes}/scripts/`, because cron refuses paths outside it |
-| `tests/selftest.py` | builds throwaway vaults and asserts every check fires |
+| `references/placement.md` | layer fit test, misfile shapes, and topic-map organization |
+| `references/maintenance.md` | verification order, multi-host sync, and script deployment |
+| `references/typefold.md` | Obsidian Typefold sidebar and Home dashboard configuration |
+| `scripts/wiki-lint.py` | deterministic health check, `--stamp` derived frontmatter, `--sync-index` catalog sync (stdlib only, no network, no LLM) |
+| `scripts/wiki-ingest.sh` | cron entry point that drains the drop zone: hash, dedupe, secret scan, archive, one sandboxed agent session, verify |
+| `scripts/wiki-lint-weekly.sh` | weekly cron entry point: log rotation, `--stamp --sync-index`, full lint, bounded repair pass |
+| `scripts/wiki-log-rotate.py` | rotates closed months from `wiki/log.md` into `wiki/log/YYYY-MM.md` |
+| `scripts/install.sh` | copies the cron scripts into `${HERMES_HOME:-$HOME/.hermes}/scripts/` and verifies sha256 |
+| `tests/selftest.py` | builds throwaway vaults and asserts every check and deterministic flag works |
 
 ## Install
 
@@ -33,24 +38,27 @@ Then in a session: `/wiki file this`, `/wiki what do we know about X`, `/wiki li
 
 ## Configure
 
-Three paths, in `${HERMES_HOME:-$HOME/.hermes}/.env`:
+Four paths, in `${HERMES_HOME:-$HOME/.hermes}/.env` (use `iCloud~md~obsidian/Documents/Wiki` if your vault lives in Obsidian's iCloud container):
 
 ```
-WIKI_ROOT=$HOME/Library/Mobile Documents/com~apple~CloudDocs/Obsidian/Wiki
-WIKI_PAGES=$HOME/Library/Mobile Documents/com~apple~CloudDocs/Obsidian/Wiki/wiki
-WIKI_RAW=$HOME/Library/Mobile Documents/com~apple~CloudDocs/Obsidian/Wiki/raw
-WIKI_INGEST=$HOME/Library/Mobile Documents/com~apple~CloudDocs/Obsidian/Wiki/ingest
+WIKI_ROOT=$HOME/Library/Mobile Documents/iCloud~md~obsidian/Documents/Wiki
+WIKI_PAGES=$HOME/Library/Mobile Documents/iCloud~md~obsidian/Documents/Wiki/wiki
+WIKI_RAW=$HOME/Library/Mobile Documents/iCloud~md~obsidian/Documents/Wiki/raw
+WIKI_INGEST=$HOME/Library/Mobile Documents/iCloud~md~obsidian/Documents/Wiki/ingest
 ```
 
-The skill carries no content of its own. Point it at any directory that follows the layer contract: `sources/`, `entities/`, `concepts/`, `ideas/`, `syntheses/`, plus `index.md`, `log.md`, `schema.md`.
+The skill carries no content of its own. Point it at any directory that follows the layer contract: `sources/`, `entities/`, `concepts/`, `ideas/`, `syntheses/`, `maps/`, `log/`, plus `index.md`, `log.md`, `schema.md`.
 
 One vault, three folders:
 
 ```
 Wiki/            the vault, opened in Obsidian
+  Home.md        Obsidian Bases dashboard and topic-map portal
   ingest/        drop zone, documents wait here for the cron job
   raw/           sources, verbatim and immutable
   wiki/          the pages the agent writes
+    maps/        one entry point per topic
+    log/         rotated monthly log archives
 ```
 
 `wiki/` is separate from the other two on purpose. Pages are what the agent reasons over, and a source sitting among them shows up in every search result and backlink panel for no gain. `raw/` and `ingest/` stay in the same vault because that is where you drop documents and read sources.

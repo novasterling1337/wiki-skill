@@ -68,7 +68,7 @@ DRY_RUN=0
 [ "${1:-}" = "--dry-run" ] && DRY_RUN=1
 
 HERMES_BIN="${HERMES_BIN:-$(command -v hermes 2>/dev/null || echo "$HOME/.local/bin/hermes")}"
-LINT="$HOME/.hermes/skills/note-taking/wiki/scripts/wiki-lint.py"
+LINT="${WIKI_LINT:-${HERMES_HOME:-$HOME/.hermes}/skills/note-taking/wiki/scripts/wiki-lint.py}"
 
 mkdir -p "$STATE" || exit 2
 ts() { date '+%Y-%m-%dT%H:%M:%S%z'; }
@@ -165,7 +165,7 @@ order_file="$(mktemp "${TMPDIR:-/tmp}/wiki-ingest-order.XXXXXX")"
 printf '%s' "$ready" | while IFS= read -r p; do
     [ -n "$p" ] || continue
     printf '%s\t%s\n' "$(stat -f %m "$p")" "$p"
-done >"$order_file"
+done | sort -n >"$order_file"
 
 ready=""; names=""; hashes=""; sizes=""
 kept=0
@@ -315,11 +315,10 @@ For each document:
 
 1. Read the archived file. Write $PAGES/sources/$today <Title>.md: what it is, where it came from, what it establishes, what it does not cover, how strong the provenance is. Its frontmatter sources: holds the archived note as a wikilink, exactly the bracketed name given above, because the archive sits inside the same vault and Obsidian resolves it. A backticked path in place of that link is a lint finding.
 2. Before writing a concept page, check whether the mechanism already has one under another name. Read index.md, then the topic map. One source producing a third concept page is the vault's own signal that it is one mechanism split three ways: update the existing page, or say in the source page why it is genuinely separate. Never create a near-duplicate concept because the source used a different word.
-3. Update every page the claims touch in entities/, concepts/, ideas/, spltting by mechanism rather than by the document's own headings. Wikilink the first mention of any page that exists or should exist.
+3. Update every page the claims touch in entities/, concepts/, ideas/, splitting by mechanism rather than by the document's own headings. Wikilink the first mention of any page that exists or should exist.
 4. Set status by the arithmetic in the schema: 1 source is seed, 2 is growing, 3 or more with no [?] left is stable. Do not set stable on a page that still carries a [?].
 5. Give every page you wrote or touched a topics: list naming maps that already exist. Add each page to each named map, one line with the reason it is there. A new topic needs its map in the same pass: $PAGES/maps/<Topic>.md with an orientation line, the pages by layer, any open contradictions, and what the topic is still missing.
-6. Add one line per new page to $PAGES/index.md in the schema's format: link, type, status, topics, and no prose. The description belongs on the page and in its map.
-7. Append an entry to $PAGES/log.md.
+6. Append an entry to $PAGES/log.md. ($PAGES/index.md is regenerated deterministically by the linter after this pass.)
 
 Rules
   - Never edit, move or delete anything in raw/. It is read only and immutable.
@@ -367,8 +366,7 @@ first_rc=$rc
 # and, if anything is reported, hands the findings back for exactly one repair
 # pass. That keeps the contract enforced by the linter instead of by a promise in
 # the prompt, and it costs a second session only on the runs that need it.
-lint_stamp=$(python3 "$LINT" --vault "$PAGES" --raw "$RAW" --stamp 2>&1)
-lint_out=$(python3 "$LINT" --vault "$PAGES" --raw "$RAW" 2>&1)
+lint_out=$(python3 "$LINT" --vault "$PAGES" --raw "$RAW" --stamp --sync-index 2>&1)
 lint_rc=$?
 lint_count=$(printf '%s\n' "$lint_out" | sed -n 's/^\([0-9]\{1,\}\) finding(s)$/\1/p' | tail -1)
 [ -n "$lint_count" ] || lint_count=0
@@ -382,13 +380,10 @@ The ingest run finished but the wiki linter still reports problems in the pages 
 
 $findings
 
-The full lint command, if you want to see it again in its own words:
-  python3 $LINT --vault "$PAGES" --raw "$RAW"
-
 Rules that decide most of these
-  - A page must appear in $PAGES/index.md in the catalogue format, and in every map named in its topics: list, with the reason it is there.
+  - Every page must appear in every map named in its topics: list, with the reason it is there. (index.md is synced automatically after this pass.)
   - status follows the arithmetic in $PAGES/schema.md: 1 source is seed, 2 is growing, 3 or more with no [?] is stable.
-  - A warning callout label is only ever Contradiction or Evidence. A page in a disagreement carries contradicts: naming the other page, and both pages appear under '## Open contradictions' in their topic map.
+  - A warning callout label is only ever Contradiction or Evidence. A page in a disagreement carries contradicts: naming the other page on both sides, and both pages appear under '## Open contradictions' in their topic map.
   - Every wikilink resolves to a page that exists. Either write the page or drop the brackets.
   - Nothing in raw/ is edited, moved or deleted.
 
@@ -397,7 +392,7 @@ REPAIR
     log "repair pass: $lint_count finding(s)"
     run_agent "$repair"
     rm -f "$repair"
-    lint_out=$(python3 "$LINT" --vault "$PAGES" --raw "$RAW" 2>&1)
+    lint_out=$(python3 "$LINT" --vault "$PAGES" --raw "$RAW" --stamp --sync-index 2>&1)
     lint_rc=$?
     lint_count=$(printf '%s\n' "$lint_out" | sed -n 's/^\([0-9]\{1,\}\) finding(s)$/\1/p' | tail -1)
     [ -n "$lint_count" ] || lint_count=0
@@ -443,7 +438,8 @@ fi
 still_pending=(); resolved=()
 while IFS=$'\t' read -r note orig _; do
     [ -n "${note:-}" ] || continue
-    if grep -rqF "[[${note}]]" "$PAGES/sources" 2>/dev/null; then
+    stem="${note%.*}"
+    if grep -rqF "[[${note}]]" "$PAGES/sources" 2>/dev/null || { [ "$stem" != "$note" ] && grep -rqF "[[${stem}]]" "$PAGES/sources" 2>/dev/null; }; then
         resolved+=("$note")
     else
         still_pending+=("$orig -> [[$note]]")
