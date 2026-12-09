@@ -6,6 +6,7 @@ When the thing you are changing is the machinery the cron jobs run, not the vaul
 
 - Read the whole script, not the region you plan to touch. Both cron scripts are a bash wrapper around an embedded heredoc prompt, so a fuzzy patch can land inside the prompt text and quietly rewrite the instructions the agent receives. Confirm the edit is in the bash or in the prompt, then check the other one still reads sensibly.
 - Keep the prompt body's `\$PAGES` style escapes intact. If a patch tool refuses with an escape-drift warning, re-read the file and resend the string as it literally sits on disk rather than halving backslashes.
+- When a patch reports a non-exact or approximate match, read the edited region back before moving on. A context-aware match lands on the nearest span, which in a numbered list means a duplicated ordinal or a renumbered sequence, and neither shows up in the diff summary as an error. This file and the scripts under it are edited from more than one place, so the version you read a minute ago is not guaranteed to be the one on disk.
 
 ## Taking an update from the remote
 
@@ -16,7 +17,7 @@ A pull is a change to the machinery too, and the clone you are pulling into is r
 3. Preserve before pulling. Copy `SKILL.md` and every untracked reference into the scratch dir, then `git stash push -m "<what it is>" -- SKILL.md`. Naming the path matters: a stash without it takes the untracked references too. Untracked files at paths the upstream commits do not touch survive the pull untracked.
 4. `git pull --ff-only origin main`, then grep the new `SKILL.md` for one distinctive phrase per paragraph you carried (`references/maintenance.md`, `references/typefold.md`, `leaf exemptions`, and so on). Do not assume the stash content is back: re-apply what upstream lacks with targeted patches so the upstream text around it stays intact, and stop when every grep returns a hit.
 5. Run the test suite before trusting the pull (see below). Upstream HEAD can be red.
-6. Commit the re-applied paragraphs locally with a message saying they are local-only, and do not push. Whether they belong upstream is the owner's call, so say in the reply that they are not on the remote and offer the two ways to carry them.
+6. Commit the re-applied paragraphs locally with a message saying they are local-only, and do not push. Whether they belong upstream is the owner's call, so say in the reply that they are not on the remote and offer the two ways to carry them. A push only happens when he says so, and then it follows the carry procedure under The second machine, not a `git push` from here.
 7. Check the other host read-only before proposing anything: `ssh nova@macmini 'cd ~/.hermes/skills/note-taking/wiki && git log -1 --format=%h && git status --porcelain'` and the deployed script hash. The upstream commits are usually pushed from macmini, so its cron jobs already run the new code and only the local commit needs carrying.
 
 ## Verification order, every time
@@ -36,15 +37,19 @@ This vault is written by two hosts, and the skill is not synced by iCloud with i
 
 - The macbook keeps the vault under `iCloud~md~obsidian/Documents/Wiki`. macmini keeps the same tree under `com~apple~CloudDocs/Obsidian/Wiki`. Different roots, one vault: verify with a hash of a page plus `index.md` on both rather than assuming the daemon did its job.
 - The cron jobs, ingest and weekly lint, run from macmini's Hermes. A skill edit on the macbook leaves the jobs that actually fire on the old prompt and the old linter. The failure is quiet: pages arrive without `topics:` and nothing complains until someone runs the new linter against the whole vault.
-- The GitHub remote belongs to nova's account. A macbook clone whose https remote authenticates as the other GitHub user gets 403 on push, and that is an ownership fact, not a fixable credential. Push from macmini, whose remote is SSH and whose key owns the repo, or carry the commit across:
+- The GitHub remote belongs to nova's account and the macbook's `gh` authenticates as the other user, so a push from here is refused. Confirm that before composing one: `gh api repos/novasterling1337/wiki-skill --jq .permissions` prints `{"admin":false,"maintain":false,"pull":true,"push":false,"triage":false}`. Read-only access to a public repo makes clone, fetch and pull all work, so the refusal only shows up at write time. Push from macmini, whose remote is SSH and whose key owns the repo, by carrying the commit across:
 
 ```bash
-git bundle create /tmp/wiki.bundle <base>..HEAD
-scp /tmp/wiki.bundle nova@macmini:/tmp/wiki.bundle
-ssh nova@macmini 'cd ~/.hermes/skills/note-taking/wiki && \
-  git fetch /tmp/wiki.bundle HEAD:refs/heads/carry && \
-  git merge --ff-only carry && scripts/install.sh'
+S=$(date +%H%M%S); N=<next free integer>
+git bundle create /tmp/wiki-$S.bundle <base>..HEAD
+scp /tmp/wiki-$S.bundle nova@macmini:/tmp/
+ssh nova@macmini "cd ~/.hermes/skills/note-taking/wiki && \
+  git fetch /tmp/wiki-$S.bundle HEAD:refs/heads/carry-$N && \
+  git merge --ff-only carry-$N && python3 tests/selftest.py && \
+  scripts/install.sh && git push origin main"
 ```
 
-- Then run macmini's linter against macmini's own root path. Same vault, different path, and the failure mode of a wrong root is a silent empty vault rather than an error.
+- Name the temporary ref fresh per carry (`carry-1`, `carry-2`). Reusing one name fails on the second bundle of the session because the ref already exists on the receiving clone, and the failure lands on the fetch, which reads like a bad bundle. Merge `--ff-only` so a divergent receiving clone stops the carry instead of producing a merge commit nobody reviewed.
+- A push line is not proof. `git push` printing `<old>..<new>  main -> main` says the ref moved, not that the bytes are what you meant. Read the tip back with `gh api repos/<owner>/<repo>/commits/main --jq '.sha[0:7]'`, and read one carried paragraph back out of the remote file (`gh api repos/<owner>/<repo>/contents/SKILL.md --jq '.content' | base64 -d | grep -c <distinctive phrase>`). Only after that is the update on the remote.
+- Then run macmini's linter against macmini's own root path. Same vault, different path, and the failure mode of a wrong root is a silent empty vault rather than an error. That run cannot be done over SSH: iCloud storage is TCC-gated for sshd-invoked processes, so a CLI lint on the far side dies with `PermissionError [Errno 1] Operation not permitted` on `raw/manifest.tsv` while `ls` on the same file still works. The cron context does have access, so `~/.hermes/state/wiki-ingest.log` and `wiki-lint.log` getting fresh lines is the evidence the jobs can read the vault. Verify the vault itself from the macbook, which holds the same tree under its own root, and verify macmini's machinery from its script hashes and its logs.
 - Doing this on the other host is a change to another agent's house. It is fine when the user asks for it and out of bounds otherwise, since the same files belong to a different Hermes profile there.
