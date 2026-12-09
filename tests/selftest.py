@@ -501,13 +501,21 @@ def main():
             "sources/2026-11-20 S2, with comma.md": "---\ntitle: 2026-11-20 S2, with comma\ntype: source\nstatus: stable\ncreated: 2026-11-20\nupdated: 2026-11-20\nsources: []\ntags: [source]\ntopics: [Core]\n---\n\n# 2026-11-20 S2, with comma\n\n[[Gapped]]\n",
             "sources/2026-11-20 S3.md": "---\ntitle: 2026-11-20 S3\ntype: source\nstatus: stable\ncreated: 2026-11-20\nupdated: 2026-11-20\nsources: []\ntags: [source]\ntopics: [Core]\n---\n\n# 2026-11-20 S3\n\n[[Gapped]]\n",
             "concepts/Gapped.md": "---\ntitle: Gapped\ntype: concept\nstatus: stable\ncreated: 2026-11-20\nupdated: 2026-11-20\nsources: [\"[[2026-11-20 S1]]\", \"[[2026-11-20 S2, with comma]]\", \"[[2026-11-20 S3]]\"]\ntags: [concept]\ntopics: [Core]\n---\n\n# Gapped\n\nThree sources but still has an open premise [?].\n",
-            "concepts/Side A.md": "---\ntitle: Side A\ntype: concept\nstatus: seed\ncreated: 2026-11-20\nupdated: 2026-11-20\nsources: [\"[[2026-11-20 S1]]\"]\ntags: [concept]\ntopics: [Core]\ncontradicts: [\"[[Side B]]\"]\n---\n\n# Side A\n\nDisagrees with [[Side B]].\n",
-            "concepts/Side B.md": "---\ntitle: Side B\ntype: concept\nstatus: seed\ncreated: 2026-11-20\nupdated: 2026-11-20\nsources: [\"[[2026-11-20 S1]]\"]\ntags: [concept]\ntopics: [Core]\n---\n\n# Side B\n\nNo reciprocal contradicts edge.\n",
+            "concepts/Side A.md": "---\ntitle: Side A\ntype: concept\nstatus: seed\ncreated: 2026-11-20\nupdated: 2026-11-20\nsources: [\"[[2026-11-20 S1]]\"]\ntags: [concept]\ntopics: [Core]\ncontradicts: [\"[[Side B]]\"]\n---\n\n# Side A\n\nSource: [[2026-11-20 S1]].\n\nDisagrees with [[Side B]].\n",
+            "concepts/Side B.md": "---\ntitle: Side B\ntype: concept\nstatus: seed\ncreated: 2026-11-20\nupdated: 2026-11-20\nsources: [\"[[2026-11-20 S1]]\"]\ntags: [concept]\ntopics: [Core]\n---\n\n# Side B\n\nNo reciprocal contradicts edge, and broken alias [[Side A|\ufffc]].\n",
             "_probe.md": "# Stray probe\n",
         })
         code, out = run(extra_v, ["--raw", ""])
         extra_codes = {f["code"] for f in out["findings"]}
-        for want_code in ("STATUS_PROMOTION", "INDEX_DRIFT", "STRAY_FILE", "CONTRADICTION_ONESIDED"):
+        for want_code in (
+            "STATUS_PROMOTION",
+            "INDEX_DRIFT",
+            "STRAY_FILE",
+            "CONTRADICTION_ONESIDED",
+            "LINK_ALIAS",
+            "OPEN_QUESTIONS_MISSING",
+            "TOP_SOURCE_BLOCK",
+        ):
             if want_code not in extra_codes:
                 failures.append(f"extra vault missed {want_code}; got {sorted(extra_codes)}")
         # Sync index and confirm INDEX_DRIFT clears and is idempotent.
@@ -531,7 +539,7 @@ def main():
     print("PASS drift vault: a provenance paragraph forgiven, an edited document reported, exit 0")
     print("PASS chain vault: staleness followed through the source page to the document behind it")
     print("PASS stamp: five keys written, updated untouched, maps skipped, idempotent on the second run")
-    print("PASS extra: stable-with-gaps, INDEX_DRIFT + --sync-index, STRAY_FILE, CONTRADICTION_ONESIDED")
+    print("PASS extra: stable-with-gaps, INDEX_DRIFT + --sync-index, STRAY_FILE, CONTRADICTION_ONESIDED, LINK_ALIAS, OPEN_QUESTIONS_MISSING, TOP_SOURCE_BLOCK")
     return 0
 
 

@@ -81,6 +81,7 @@ ASSET_EXT = (
 )
 
 LINK_RE = re.compile(r"\[\[([^\]|#]+)(?:#[^\]|]*)?(?:\|[^\]]*)?\]\]")
+LINK_ALIAS_RE = re.compile(r"\[\[([^\]|]+)\|([^\]]*)\]\]")
 MARKER_LINK_RE = re.compile(r"\[\[\s*\?\s*\]\]")
 HASHTAG_RE = re.compile(r"(?<!\w)#\w")
 FM_RE = re.compile(r"^---\r?\n(.*?)\r?\n---\r?\n", re.S)
@@ -89,9 +90,13 @@ DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 DATE_PREFIX_RE = re.compile(r"^\d{4}-\d{2}-\d{2}[- ]+")
 RAW_REF_RE = re.compile(r"`raw/([^`\n]+)`")
 GAP_RE = re.compile(r"(?<!\[)\[\?\](?!\])")
+OPEN_QUESTIONS_RE = re.compile(r"^##\s+Open questions\b", re.M | re.I)
+TOP_SOURCE_RE = re.compile(r"^Source:\s*", re.M)
+HYGIENE_LAYERS = ("concepts", "entities", "ideas", "syntheses")
 
 SECTIONS = [
     ("LINK", "links"),
+    ("LINK_ALIAS", "links: corrupted wikilink alias"),
     ("MARKER", "markers"),
     ("INDEX_MISSING", "index: page not listed"),
     ("INDEX_DANGLING", "index: entry with no page"),
@@ -117,6 +122,8 @@ SECTIONS = [
     ("CONTRADICTION_ONESIDED", "contradictions: recorded on one page only"),
     ("CONTRADICTION_UNLISTED", "contradictions: not listed on the topic map"),
     ("WARNING_LABEL", "callouts: label outside Contradiction or Evidence"),
+    ("OPEN_QUESTIONS_MISSING", "gaps: page has [?] without ## Open questions"),
+    ("TOP_SOURCE_BLOCK", "provenance: top-of-page Source: block on non-source page"),
 ]
 
 
@@ -212,6 +219,10 @@ def check_links(pages, names, raw_names, findings):
         for target in wikilinks(page["text"]):
             if target not in names and target not in raw_names:
                 findings.append(("LINK", f"{rel} -> [[{target}]]"))
+        for m in LINK_ALIAS_RE.finditer(page["text"]):
+            target, alias = m.group(1).strip(), m.group(2)
+            if not alias.strip() or any(ord(ch) < 32 or ch in ("\ufffc", "\ufffd") for ch in alias):
+                findings.append(("LINK_ALIAS", f"{rel} -> [[{target}|{alias!r}]] has corrupted or empty alias"))
         if MARKER_LINK_RE.search(page["text"]):
             findings.append(("MARKER", f"{rel} -> [[?]] is a link, write plain [?]"))
 
@@ -697,6 +708,32 @@ def check_disagreements(pages, names, findings):
                                  f"{rel} is contested but '## Open contradictions' in maps/{topic}.md omits it"))
 
 
+def check_content_hygiene(pages, gaps, findings):
+    """Catch content-level schema drift on non-source, non-map pages.
+
+    - A page with inline [?] markers must carry an `## Open questions` section.
+    - Non-source pages must not open with a `Source:` provenance block above
+      their first `## ` heading; attribution belongs in frontmatter, inline,
+      or at the bottom under `## Sources`.
+    """
+    for rel in sorted(content_rels(pages)):
+        page = pages[rel]
+        if page["layer"] not in HYGIENE_LAYERS:
+            continue
+        body = page["body"]
+        if gaps.get(rel, 0) > 0 and not OPEN_QUESTIONS_RE.search(body):
+            findings.append((
+                "OPEN_QUESTIONS_MISSING",
+                f"{rel} has {gaps[rel]} [?] marker(s) but no '## Open questions' section",
+            ))
+        lead = re.split(r"^##\s+", body, maxsplit=1, flags=re.M)[0]
+        if TOP_SOURCE_RE.search(lead):
+            findings.append((
+                "TOP_SOURCE_BLOCK",
+                f"{rel} opens with a 'Source:' block; move attribution to frontmatter, inline, or '## Sources'",
+            ))
+
+
 def source_fanout(pages):
     """{source page name: number of concept pages resting on it}.
 
@@ -1047,6 +1084,7 @@ def main() -> int:
     check_supersession(pages, names, findings)
     check_disagreements(pages, names, findings)
     check_callouts(pages, findings)
+    check_content_hygiene(pages, gaps, findings)
     fanout = source_fanout(pages)
     check_raw(pages, root, raw_dir, findings)
     drift = manifest_drift(raw_dir) if raw_dir and os.path.isdir(raw_dir) else []
