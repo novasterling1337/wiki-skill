@@ -52,7 +52,9 @@ The separation that matters is `wiki/` against the other two. Pages are what the
 
 This checkout is itself a git repo, published as github.com/novasterling1337/wiki-skill. `git pull` inside it is the update path, and any machine installs it by cloning that repo into `${HERMES_HOME:-$HOME/.hermes}/skills/note-taking/wiki`.
 
-With nothing set, both scripts fall back to those iCloud paths. Any directory that follows the layer contract below works: the skill carries no content of its own. Resolve the path and confirm it exists before the first write. `write_file` creates missing directories, so a wrong path silently produces a second empty vault that Obsidian never shows.
+The same repo is cloned on more than one machine and the vault between them is iCloud-synced, so pages sync and the skill does not. The cron jobs run on macmini's Hermes. Editing the skill here leaves the jobs that actually fire on the old prompt and the old linter, which shows up later as pages with no `topics:` and no complaint until a full lint. `references/maintenance.md` carries the sequence: syntax gate, dry-run both entry points, deploy with `install.sh`, and prove it by comparing script hashes on both hosts.
+
+With nothing set, both scripts fall back to those iCloud paths. Resolve the vault before the first write rather than trusting the fallback: Obsidian's own iCloud storage (`~/Library/Mobile Documents/iCloud~md~obsidian/Documents/<Vault>`) is the common container, and the `com~apple~CloudDocs` fallback is often absent, which points the scripts at a directory nobody opens. `obsidian` carries the two-container table. Any directory that follows the layer contract below works: the skill carries no content of its own. Confirm it exists before the first write. `write_file` creates missing directories, so a wrong path silently produces a second empty vault that Obsidian never shows.
 
 The vault's own `schema.md` is the contract. Read `schema.md` and `index.md` before writing anything. If this skill and `schema.md` disagree, `schema.md` wins and this skill is patched in the same pass.
 
@@ -167,6 +169,8 @@ Analyze only. A structure question is answered, not acted on, and no page moves 
 5. Check the signals the lint ignores: an `index.md` line describing a page as "the synthesis" while it sits in `concepts/`, headings like `The numbers, checked` or `Why it survives anyway`, an identical `sources:` list repeated across four or more pages, a layer that is empty while an obvious member sits elsewhere. Each is a page filed by shape rather than by claim.
 6. Answer with the verdict first, then a per-page keep, move, merge or retype table, then the structural options with the cost of each. Close on the single decision that unblocks the rest, because a structure review that ends in an open question leaves every page where it was.
 
+`references/typefold.md` carries the Wiki vault's Typefold settings, the quit-edit-relaunch sequence that survives Obsidian's in-memory settings, and the `folderNotes: "none"` rule that stops it writing folder cards into the page folders.
+
 `references/placement.md` carries the layer fit test, the misfile shapes to look for, and the structural options for a folder that has outgrown being flat.
 
 ### Moving a corpus in
@@ -214,7 +218,7 @@ Two findings are expected and neither is a failure. An image embed inside an arc
 
 - Do not hand-edit the derived keys (`evidence`, `stale`, `drift`, `gaps`, `cited`). They are written by the linter, and a hand-written value is a claim nothing re-checks. If a page's health is wrong, fix the page.
 - Do not name the schema file `AGENTS.md` or `CLAUDE.md`. Both are protected: `write_file` blocks on an approval prompt, and a protected write batched inside `execute_code` dies at the 300s timeout and loses the rest of the cell.
-- Do not write pages into `raw/` or `ingest/`. The split only holds if `wiki/` is the sole output of a run, and a page filed among the sources will be re-read as a source by the next pass.
+- Do not write pages into `raw/` or `ingest/`. The split only holds if `wiki/` is the sole output of a run, and a page filed among the sources will be re-read as a source by the next pass. A folder-note plugin will happily drop a card there: `ingest/ingest.md` is picked up by the cron, because it ingests every file whose name does not start with `_` or `.` and has no size floor, so a 0-byte card becomes an archived source. Exempt `raw` and `ingest` as folders in any such plugin, following the folder-note-plugins reference in the `obsidian` skill.
 - Do not delete a drop-zone file before its archived copy is verified. For a few seconds there are two copies with the same hash, and that overlap is the only safe window to delete in.
 - Do not run git inside the vault. It is an iCloud-synced tree and a `.git` directory there fights the sync daemon. If history is wanted, the worktree lives outside iCloud with `GIT_DIR` pointing at a bare repo there.
 - This vault is the store on disk. Do not go looking for a sync service behind it, and do not read an error from a dead endpoint as "the store is empty".
@@ -224,4 +228,7 @@ Two findings are expected and neither is a failure. An image embed inside an arc
 - The linter only reads the six layer directories plus the three control files. Anything else under `wiki/` is invisible to it: a probe file at the root, or a stray nested `wiki/wiki/entities/` full of stale duplicates, passes every check. A clean lint is not a clean tree, so list the markdown under `wiki/` and diff the paths against the six layers before declaring the vault tidy.
 - Do not rename a map file. The filename is the topic's identity: every page says `topics: [Travel]`, and renaming `maps/Travel.md` turns each of them into `TOPIC_NO_MAP`. Change the pages and the map together, or not at all.
 - Do not put content in `maps/`. A map is an index with reasons, not a place to argue. Content goes in a concept, an idea or a synthesis, and the map links to it.
+- Do not name a page or a source after the folder that holds it. `concepts/concepts.md` is an Obsidian folder card from a folder-note plugin, not a page, and `wiki-lint.py` skips any note whose stem matches its parent directory on both the pages walk and the raw walk, so the skip holds wherever the plugin regenerates one. A real page with that name would vanish from every check.
+- Never let a folder-note plugin fold `index.md`, `log.md` or `schema.md` into same-named folders. The skip above then swallows the control files themselves: the run reports fewer pages, `SCHEMA: index.md not found`, and every index-drift check goes inert instead of failing loudly. After installing Folder Nodes or Folder Note Revamped, put those three names in the plugin's leaf exemptions. Undo a fold with file moves (note back to `wiki/`, then `rmdir` the folder), then confirm the page count and a zero-finding lint before calling it repaired.
+- Do not invoke the repo copy of a script until it is executable. `install.sh` chmods the deployed copy, so the cron job works while a manual `scripts/wiki-lint-weekly.sh --dry-run` dies with permission denied, which reads like a broken script rather than a missing mode bit.
 - Semicolons creep in through long parenthetical lists of tools or studies. Run the style check rather than eyeballing it.

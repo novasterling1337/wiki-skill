@@ -91,7 +91,7 @@ CLEAN = {
         ---
         title: Beta
         type: concept
-        status: growing
+        status: seed
         created: 2026-11-21
         updated: 2026-11-21
         sources: ["[[2026-11-20 Clean Source]]"]
