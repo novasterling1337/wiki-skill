@@ -2,7 +2,12 @@
 """Health check for the LLM wiki vault. Deterministic, stdlib only, no network.
 
 usage:
-  wiki-lint.py [--vault PATH] [--new-page REL_PATH ...] [--json]
+  wiki-lint.py [--vault PAGES_ROOT] [--raw RAW_DIR] [--new-page REL_PATH ...] [--json]
+
+  --vault is the pages root (the wiki/ directory itself), not the vault that
+  contains it. Point it one level too high and every page gets a layer outside
+  CONTENT_DIRS, so every content check reports "none" and the run looks clean.
+  --new-page paths are relative to that pages root.
 
 Checks
   links      [[Page]] with no page behind it, and [[?]] markers
