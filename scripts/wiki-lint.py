@@ -21,9 +21,11 @@ Checks
   gaps       `[?]` markers per page, the premises a page flags as unsourced:
              a survey, never fatal, and the only coverage number the vault has
   raw        `raw/<file>` cited by a page but absent from the archive,
-             archived files that no page cites, and archived files whose
-             content no longer matches the sha256 in manifest.tsv (the last
-             two reported, not fatal: neither is an agent's to repair)
+             archived files that no page cites, archived files whose
+             content no longer matches the sha256 in manifest.tsv (both
+             reported, not fatal: neither is an agent's to repair), and
+             archived files that no manifest row records at all (fatal:
+             no row means nothing ever reads those bytes back)
   status     `status` disagrees with the source count under the page, in the
              layers where status means how many documents stand behind a claim
   lineage    a `supersedes:`/`superseded_by:` entry that is not a resolvable
@@ -113,6 +115,7 @@ SECTIONS = [
     ("RAW_MISSING", "raw: cited but missing"),
     ("RAW_UNCITED", "raw: archived but never cited"),
     ("RAW_DRIFT", "raw: content no longer matches the manifest"),
+    ("RAW_NO_ROW", "raw: archived file with no manifest row"),
     ("SOURCE_UNLINKED", "sources: page carries no link to its document"),
     ("SOURCE_NOT_LINK", "sources: entry is not a [[wikilink]]"),
     ("SOURCE_DANGLING", "sources: link resolves to nothing"),
@@ -902,6 +905,29 @@ def strip_provenance(blob: bytes) -> bytes:
     return blob
 
 
+def manifest_rows(raw_dir):
+    """[(sha256, original name, date, archived path)] from raw/manifest.tsv.
+
+    A line with fewer than four columns is dropped rather than guessed at: it
+    does not say what it archived, and inventing a path from it would turn one
+    malformed row into one wrong finding about a file that was never involved.
+    """
+    rows = []
+    manifest = os.path.join(raw_dir, "manifest.tsv")
+    if not os.path.isfile(manifest):
+        return rows
+    with open(manifest, encoding="utf-8", errors="replace") as fh:
+        for line in fh:
+            cols = line.rstrip("\n").split("\t")
+            if len(cols) < 4:
+                continue
+            want, archived = cols[0].strip(), cols[3].strip()
+            if not want or not archived:
+                continue
+            rows.append((want, cols[1].strip(), cols[2].strip(), archived))
+    return rows
+
+
 def manifest_drift(raw_dir):
     """[(archived name, detail)] archived sources whose bytes no longer match the manifest.
 
@@ -917,32 +943,22 @@ def manifest_drift(raw_dir):
     exactly that, and the header was provably its only difference.
     """
     out = []
-    manifest = os.path.join(raw_dir, "manifest.tsv")
-    if not os.path.isfile(manifest):
-        return out
-    with open(manifest, encoding="utf-8", errors="replace") as fh:
-        for line in fh:
-            cols = line.rstrip("\n").split("\t")
-            if len(cols) < 4:
-                continue
-            want, archived = cols[0].strip(), cols[3].strip()
-            if not want or not archived:
-                continue
-            path = os.path.join(raw_dir, archived)
-            if not os.path.isfile(path):
-                out.append((archived, f"raw/{archived} is in the manifest but not on disk"))
-                continue
-            with open(path, "rb") as f:
-                blob = f.read()
-            got = hashlib.sha256(blob).hexdigest()
-            if got == want:
-                continue
-            body = strip_provenance(blob)
-            if body is not blob and hashlib.sha256(body).hexdigest() == want:
-                continue  # a provenance paragraph, not a changed document
-            out.append(
-                (archived, f"raw/{archived} hashes {got[:12]}, manifest says {want[:12]}")
-            )
+    for want, _, _, archived in manifest_rows(raw_dir):
+        path = os.path.join(raw_dir, archived)
+        if not os.path.isfile(path):
+            out.append((archived, f"raw/{archived} is in the manifest but not on disk"))
+            continue
+        with open(path, "rb") as f:
+            blob = f.read()
+        got = hashlib.sha256(blob).hexdigest()
+        if got == want:
+            continue
+        body = strip_provenance(blob)
+        if body is not blob and hashlib.sha256(body).hexdigest() == want:
+            continue  # a provenance paragraph, not a changed document
+        out.append(
+            (archived, f"raw/{archived} hashes {got[:12]}, manifest says {want[:12]}")
+        )
     return out
 
 
@@ -950,6 +966,49 @@ def check_raw_drift(raw_dir, findings):
     """Report manifest drift; the pair list itself feeds the per-page drift key."""
     for _, detail in manifest_drift(raw_dir):
         findings.append(("RAW_DRIFT", detail))
+
+
+COVERAGE_SKIP_DIRS = ("assets", "duplicates")
+
+
+def manifest_coverage(raw_dir):
+    """[(rel, detail)] archived files that no manifest row records.
+
+    manifest_drift walks manifest -> disk and only ever asks whether a recorded
+    file still hashes. A document archived with no row is invisible to it, so
+    nothing reads those bytes back while every page citing them looks verified.
+    That is how a hand-filed kit sat unrowed through a string of clean runs.
+
+    Files that are not sources are exempt. `assets/` holds images embedded in a
+    text whose own row covers the document, `duplicates/` holds repeat drops
+    whose hash the row for the first drop already records, and a name starting
+    with `_` or `.` is a note to the next reader. A folder card is skipped for
+    the same reason check_raw skips it, so a plugin that regenerates one does
+    not manufacture a finding.
+    """
+    out = []
+    if not os.path.isfile(os.path.join(raw_dir, "manifest.tsv")):
+        return out  # no manifest, nothing to cover against
+    covered = {os.path.normpath(r[3]) for r in manifest_rows(raw_dir)}
+    for dirpath, dirnames, filenames in os.walk(raw_dir):
+        if os.path.abspath(dirpath) == os.path.abspath(raw_dir):
+            dirnames[:] = [d for d in dirnames if d not in COVERAGE_SKIP_DIRS]
+        dirnames[:] = [d for d in dirnames if not d.startswith(".")]
+        for name in filenames:
+            if name.startswith((".", "_")) or name == "manifest.tsv":
+                continue
+            if os.path.splitext(name)[0] == os.path.basename(dirpath):
+                continue  # Obsidian folder card, not a source
+            rel = os.path.normpath(os.path.relpath(os.path.join(dirpath, name), raw_dir))
+            if rel not in covered:
+                out.append((rel, f"raw/{rel} has no manifest row"))
+    return sorted(out)
+
+
+def check_manifest_coverage(raw_dir, findings):
+    """Fatal: the row is the only thing that ever reads an archive back."""
+    for _, detail in manifest_coverage(raw_dir):
+        findings.append(("RAW_NO_ROW", detail))
 
 
 def gap_counts(pages):
@@ -1131,6 +1190,8 @@ def main() -> int:
     drift = manifest_drift(raw_dir) if raw_dir and os.path.isdir(raw_dir) else []
     for _, detail in drift:
         findings.append(("RAW_DRIFT", detail))
+    if raw_dir and os.path.isdir(raw_dir):
+        check_manifest_coverage(raw_dir, findings)
     survey = check_style(pages, root, args.new_page, findings)
 
     stamped = []

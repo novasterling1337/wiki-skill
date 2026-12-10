@@ -367,6 +367,43 @@ def main():
         if code != 0:
             failures.append(f"drift vault exited {code}, expected 0: drift is reported, not fatal")
 
+        # Drift walks manifest -> disk, so an archive with no row was invisible to
+        # it. Coverage is the other direction, and it is fatal: a row is the only
+        # thing that ever reads the bytes back. Assets, duplicates, parked names
+        # and a folder card are not sources and must not be reported.
+        cover = os.path.join(tmp, "cover")
+        build(cover, {"index.md": "# Index\n", "schema.md": "# Schema\n"})
+        cover_archive = os.path.join(tmp, "cover-archive")
+        for sub in ("originals", "duplicates", "assets"):
+            os.makedirs(os.path.join(cover_archive, sub))
+        filed = "# Document\n\nA filed source.\n"
+        unrowed = {
+            "2026-11-20-unrowed.md": filed,
+            os.path.join("originals", "2026-11-20-unrowed.pdf"): "%PDF-1.4 test\n",
+        }
+        exempt = {
+            "2026-11-20-rowed.md": filed,
+            os.path.join("duplicates", "2026-11-20-rowed.md"): filed,
+            os.path.join("assets", "2026-11-20-figure.jpg"): "jpeg bytes\n",
+            "_parked.md": filed,
+        }
+        for name, text in {**exempt, **unrowed}.items():
+            with open(os.path.join(cover_archive, name), "w", encoding="utf-8") as doc:
+                doc.write(text)
+        with open(os.path.join(cover_archive, "manifest.tsv"), "w", encoding="utf-8") as fh:
+            fh.write("\t".join([hashlib.sha256(filed.encode()).hexdigest(),
+                                "rowed.md", "2026-11-20", "2026-11-20-rowed.md"]) + "\n")
+        code, out = run(cover, ["--raw", cover_archive])
+        no_row = [f["detail"] for f in out["findings"] if f["code"] == "RAW_NO_ROW"]
+        if len(no_row) != 2 or not any("unrowed.md" in d for d in no_row) \
+                or not any("unrowed.pdf" in d for d in no_row):
+            failures.append(f"coverage vault reported {out['findings']}, expected RAW_NO_ROW on the unrowed document and original only")
+        if any(w in " ".join(no_row) for w in ("duplicates", "assets", "_parked")) \
+                or any(d.endswith("2026-11-20-rowed.md") for d in no_row):
+            failures.append(f"coverage vault flagged an exempt file: {no_row}")
+        if code != 1:
+            failures.append(f"coverage vault exited {code}, expected 1: an unrowed archive is the archive no check reaches")
+
         # Two-hop evidence: a concept rests on a source page, not on the raw file,
         # so the date that matters is the document at the end of the chain.
         chain = os.path.join(tmp, "chain")
@@ -560,6 +597,7 @@ def main():
     print("PASS dirty vault: all 13 finding classes reported, exit 1")
     print("PASS gap survey: a plain [?] counted, a [[?]] link not")
     print("PASS drift vault: a provenance paragraph forgiven, an edited document reported, exit 0")
+    print("PASS coverage vault: an unrowed archive fatal, assets/ duplicates/ _names/ rowed files silent")
     print("PASS chain vault: staleness followed through the source page to the document behind it")
     print("PASS stamp: five keys written, updated untouched, maps skipped, idempotent on the second run")
     print("PASS extra: stable-with-gaps, INDEX_DRIFT + --sync-index, STRAY_FILE, CONTRADICTION_ONESIDED, LINK_ALIAS, OPEN_QUESTIONS_MISSING, TOP_SOURCE_BLOCK, MAP_ENTRY_OFFTOPIC")
